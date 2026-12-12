@@ -130,7 +130,8 @@ main ブランチの `recorder/` だけを GitHub Pages に公開します。
 ### テスト
 
 採譜結果・録音結果を扱う関数（`recorder/lib/*.js`、`gas/lib_recording.html`）のテストは、次のコマンドで実行します。
-`gas/lib_recording.html` は GAS の画面に埋め込む素の JS で、テストでは Node の `vm` で実行して確かめます。
+`gas/lib_recording.html` は script 要素で囲んだ JS です（GAS は script 要素の外の `<` などを書き換えるため、必ず囲む）。
+テストでは script 要素の中身を取り出し、Node の `vm` で実行して確かめます。
 
 ```sh
 node --test tests/*.test.mjs

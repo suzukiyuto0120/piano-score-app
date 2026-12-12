@@ -14,6 +14,14 @@
       $('status').className = 'status' + (isError ? ' error' : '');
     }
 
+    // 録音結果を確かめる関数（lib_recording）が読み込めていないときは、黙って失敗しないように知らせて止める
+    if (typeof RecordingLib === 'undefined') {
+      setStatus('画面の読み込みに失敗しました。ページを読み込み直してください。', true);
+      $('btn-record').disabled = true;
+      $('file-input').disabled = true;
+      return;
+    }
+
     /** 受け取った結果を確かめて表に出す。 */
     function showResult(data, via) {
       var v = RecordingLib.validateRecordingResult(data);

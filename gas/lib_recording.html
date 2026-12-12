@@ -1,9 +1,9 @@
+<script>
 /*
  * 録音結果（RecordingResult）を扱う純粋関数。
- * GAS の画面では Index.html の script 要素の中に include('lib_recording') で埋め込む。
- * テスト（Node.js）では vm でこのファイルの中身を実行して RecordingLib を取り出す。
- * ※ このファイルには script タグを書かない。コメントの中でも、タグの形の文字列を書くと
- *   埋め込んだ先の script 要素がそこで終わってしまうので書かない。
+ * GAS の画面では Index.html で include('lib_recording') として読み込む。
+ * テスト（Node.js）では script 要素の中身を取り出し、vm で実行して RecordingLib を取り出す。
+ * ※ GAS は script 要素の外の文字を HTML として扱い、比較の記号を書き換えてしまうので、必ず script 要素で囲む。
  */
 var RecordingLib = (function () {
   var TYPE = 'piano-score-app/recording-result';
@@ -75,3 +75,4 @@ var RecordingLib = (function () {
     toRows: toRows
   };
 })();
+</script>

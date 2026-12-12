@@ -6,7 +6,8 @@ import vm from 'node:vm';
 import { buildRecordingResult, isAllowedReturnOrigin, resultFileName, RESULT_TYPE } from '../recorder/lib/result.js';
 
 // GAS 用のファイルを Node で実行して RecordingLib を取り出す
-const code = fs.readFileSync(new URL('../gas/lib_recording.html', import.meta.url), 'utf8');
+const html = fs.readFileSync(new URL('../gas/lib_recording.html', import.meta.url), 'utf8');
+const code = html.match(/<script>([\s\S]*)<\/script>/)[1];
 const ctx = {};
 vm.runInNewContext(code + '\nthis.RecordingLib = RecordingLib;', ctx);
 const { RecordingLib } = ctx;
@@ -76,6 +77,9 @@ test('JSON ファイル名', () => {
   assert.equal(resultFileName(new Date(2026, 11, 13, 1, 5)), '録音結果_20261213-0105.json');
 });
 
-test('GAS に埋め込むファイルに script タグの文字列が入っていない（埋め込み先が壊れるため）', () => {
-  assert.doesNotMatch(code, /<\/?script/i);
+test('GAS に埋め込むファイルは script 要素1つで全体を囲んでいる（外にあると GAS が記号を書き換えるため）', () => {
+  assert.match(html, /^<script>\n/);
+  assert.match(html, /\n<\/script>\n$/);
+  assert.equal(html.match(/<script/gi).length, 1);
+  assert.doesNotMatch(code, /<\/script/i);
 });
