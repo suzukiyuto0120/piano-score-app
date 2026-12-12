@@ -7,6 +7,7 @@ import { decodeBlob } from './audio.js';
 import * as storage from './storage.js';
 import { toTableRows, compareResults } from './lib/notes.js';
 import { drawPianoRoll } from './pianoroll.js';
+import { buildRecordingResult, isAllowedReturnOrigin, resultFileName } from './lib/result.js';
 
 const ENGINES = {
   'basic-pitch': { label: 'Basic Pitch', color: '#1f77b4', load: () => import('./engines/basic-pitch.js') },
@@ -70,6 +71,7 @@ $('btn-stop').addEventListener('click', async () => {
   await storage.save(KEY_RECORDING, blob);
   await Promise.all(Object.keys(ENGINES).map((id) => storage.remove(resultKey(id))));
   await showResults();
+  await updateSendSection();
   setStatus($('rec-status'), '録音しました。下の「採譜する」を押してください。');
 });
 
@@ -101,9 +103,10 @@ async function runTranscription() {
     const buffer = await decodeBlob(recordingBlob);
     const notes = await mod.transcribe(buffer, (p) => { progress.value = p; });
     const sec = ((performance.now() - t0) / 1000).toFixed(1);
-    await storage.save(resultKey(engineId), { notes, seconds: Number(sec) });
+    await storage.save(resultKey(engineId), { notes, seconds: Number(sec), durationSec: buffer.duration });
     setStatus($('tr-status'), `${engine.label} で採譜しました（${notes.length} 音、${sec} 秒）。もう一方のエンジンに切り替えると見比べられます。`);
     await showResults();
+    await updateSendSection();
   } catch (e) {
     console.error(e);
     setStatus($('tr-status'), '採譜に失敗しました: ' + (e && e.message ? e.message : e), true);
@@ -154,11 +157,61 @@ async function showResults() {
       setStatus($('rec-status'), '前の録音を読み込みました。新しく録音するか、そのまま採譜できます。');
     }
     await showResults();
+    await updateSendSection();
   } catch (e) {
     console.error(e);
     setStatus($('rec-status'), 'ブラウザに保存した録音を読み出せませんでした。もう一度録音してください。', true);
   }
 })();
+
+// ---- 4. 楽譜アプリに送る ----
+const returnOrigin = params.get('returnOrigin');
+const canSend = () => Boolean(window.opener) && isAllowedReturnOrigin(returnOrigin);
+
+/** いま選んでいるエンジンの結果から RecordingResult を作る。結果が無ければ null。 */
+async function currentResult() {
+  const saved = await storage.load(resultKey(engineId));
+  if (!saved) return null;
+  return buildRecordingResult({ engine: engineId, notes: saved.notes, durationSec: saved.durationSec || 0, params });
+}
+
+async function updateSendSection() {
+  const has = Boolean(await storage.load(resultKey(engineId)));
+  $('send-engine').textContent = ENGINES[engineId].label;
+  $('btn-send').disabled = !has || !canSend();
+  $('btn-save-json').disabled = !has;
+  if (!canSend()) {
+    setStatus($('send-status'), '楽譜アプリの「録音して入力」から開いたときだけ送れます。いまは「JSON ファイルに保存」を使ってください。');
+  } else if (!has) {
+    setStatus($('send-status'), `${ENGINES[engineId].label} で採譜すると送れます。`);
+  } else {
+    setStatus($('send-status'), '');
+  }
+}
+
+$('btn-send').addEventListener('click', async () => {
+  const result = await currentResult();
+  if (!result || !canSend()) return;
+  try {
+    window.opener.postMessage(result, returnOrigin);
+    setStatus($('send-status'), `楽譜アプリに送りました（${result.notes.length} 音）。このタブを閉じて、楽譜アプリのタブに戻ってください。`);
+  } catch (e) {
+    console.error(e);
+    setStatus($('send-status'), '送れませんでした。「JSON ファイルに保存」して、楽譜アプリで読み込んでください。', true);
+  }
+});
+
+$('btn-save-json').addEventListener('click', async () => {
+  const result = await currentResult();
+  if (!result) return;
+  const blob = new Blob([JSON.stringify(result, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = resultFileName(new Date());
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  setStatus($('send-status'), `保存しました（${a.download}）。楽譜アプリの「JSON ファイルを読み込む」で選んでください。`);
+});
 
 // 動作確認用（開発者向け）：マイクを使わずに AudioBuffer を採譜にかける
 window.__pianoRecorderDebug = {

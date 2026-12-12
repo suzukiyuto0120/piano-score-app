@@ -115,9 +115,22 @@ main ブランチの `recorder/` だけを GitHub Pages に公開します。
 3. エンジンを切り替えると、ページを読み込み直して同じ録音が残る。もう一方のエンジンでも「採譜する」を押す。
 4. 「結果を見比べる」で、ピアノロール（青＝Basic Pitch、赤＝Onsets and Frames）と音名の表を見比べる。
 
+### 楽譜アプリ（GAS）への受け渡し（試作B）
+
+1. 楽譜アプリの「録音して入力」を押すと、録音ページが新しいタブで開く（URL に `returnOrigin` などが付く）。
+2. 録音・採譜したら、「4. 楽譜アプリに送る」の「この結果を楽譜アプリに送る」を押す。
+   `window.opener.postMessage` で、いま選んでいるエンジンの結果（RecordingResult）が楽譜アプリに届く。
+3. 楽譜アプリのタブに戻ると、受け取った音の表が出ている。
+4. 届かないときは「JSON ファイルに保存」→ 楽譜アプリの「JSON ファイルを読み込む」で同じ結果を読み込める。
+
+- 録音ページは、送り先が GAS の画面（`https://…-script.googleusercontent.com`）か開発用の `http://localhost:…` のときだけ送る。
+- 楽譜アプリは、送り元が RECORDER_URL のオリジンで、`type` が `piano-score-app/recording-result` のときだけ受け取る。
+- 録音ページを直接開いたときは「送る」は押せない（「JSON ファイルに保存」は使える）。
+
 ### テスト
 
-採譜結果を扱う関数（`recorder/lib/notes.js`）のテストは、次のコマンドで実行します。
+採譜結果・録音結果を扱う関数（`recorder/lib/*.js`、`gas/lib_recording.html`）のテストは、次のコマンドで実行します。
+`gas/lib_recording.html` は GAS の画面に埋め込む素の JS で、テストでは Node の `vm` で実行して確かめます。
 
 ```sh
 node --test tests/*.test.mjs
@@ -125,9 +138,12 @@ node --test tests/*.test.mjs
 
 ## 設定値（スクリプトプロパティ）
 
+設定のしかた：シークレットウィンドウで `clasp open-script` の URL（Apps Script エディタ）を開く →
+左の歯車「プロジェクトの設定」→ 下の「スクリプト プロパティ」→「スクリプト プロパティを追加」→ 名前と値を入れて「スクリプト プロパティを保存」。
+
 | 名前 | 内容 | 設定するステップ |
 |---|---|---|
-| `RECORDER_URL` | 録音ページ（GitHub Pages）の URL | 3 |
+| `RECORDER_URL` | 録音ページ（GitHub Pages）の URL。値は `https://suzukiyuto0120.github.io/piano-score-app/` | 3 |
 | `DATA_FOLDER_ID` | 楽譜を保存する共有フォルダの ID | 9 |
 
 ## 開発の進め方

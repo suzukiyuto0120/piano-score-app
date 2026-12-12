@@ -1,0 +1,77 @@
+/*
+ * 録音結果（RecordingResult）を扱う純粋関数。
+ * GAS の画面では Index.html の script 要素の中に include('lib_recording') で埋め込む。
+ * テスト（Node.js）では vm でこのファイルの中身を実行して RecordingLib を取り出す。
+ * ※ このファイルには script タグを書かない。コメントの中でも、タグの形の文字列を書くと
+ *   埋め込んだ先の script 要素がそこで終わってしまうので書かない。
+ */
+var RecordingLib = (function () {
+  var TYPE = 'piano-score-app/recording-result';
+  var ENGINES = ['basic-pitch', 'onsets-and-frames', 'pitchy'];
+  var MODES = ['chord', 'mono'];
+  var NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+
+  function isNum(v) {
+    return typeof v === 'number' && isFinite(v);
+  }
+
+  /**
+   * 受け取ったデータが RecordingResult の形かを確かめる。
+   * @return {{ok: boolean, reason: string}} だめなときは reason に日本語の理由
+   */
+  function validateRecordingResult(obj) {
+    function ng(reason) { return { ok: false, reason: reason }; }
+    if (!obj || typeof obj !== 'object') return ng('データが空です。');
+    if (obj.type !== TYPE) return ng('録音結果のデータではありません（type が違います）。');
+    if (obj.version !== 1) return ng('録音結果の版（version）に対応していません: ' + obj.version);
+    if (ENGINES.indexOf(obj.engine) < 0) return ng('採譜エンジンの名前が正しくありません: ' + obj.engine);
+    if (MODES.indexOf(obj.mode) < 0) return ng('モード（mode）が正しくありません: ' + obj.mode);
+    var s = obj.settings;
+    if (!s || !isNum(s.tempo) || !isNum(s.beats) || !isNum(s.beatType) || !isNum(s.countInBeats)) {
+      return ng('設定（settings）が足りません。');
+    }
+    if (!isNum(obj.durationSec) || obj.durationSec < 0) return ng('録音の長さ（durationSec）が正しくありません。');
+    if (!Array.isArray(obj.notes)) return ng('音の一覧（notes）がありません。');
+    for (var i = 0; i < obj.notes.length; i++) {
+      var n = obj.notes[i];
+      var where = (i + 1) + '番目の音';
+      if (!n || !isNum(n.midi) || n.midi < 0 || n.midi > 127 || Math.round(n.midi) !== n.midi) {
+        return ng(where + 'の高さ（midi）が正しくありません。');
+      }
+      if (!isNum(n.startSec) || !isNum(n.endSec) || n.startSec < 0 || n.endSec < n.startSec) {
+        return ng(where + 'の時刻が正しくありません。');
+      }
+      if (!isNum(n.velocity) || n.velocity < 0 || n.velocity > 1) {
+        return ng(where + 'の強さ（velocity）が正しくありません。');
+      }
+    }
+    return { ok: true, reason: '' };
+  }
+
+  /** MIDI 番号を音名にする（60 → "C4"）。 */
+  function midiToNoteName(midi) {
+    var octave = Math.floor(midi / 12) - 1;
+    return NOTE_NAMES[((midi % 12) + 12) % 12] + octave;
+  }
+
+  /** 表に出す行にする（開始時刻 → 音高の順）。 */
+  function toRows(result) {
+    return result.notes.slice().sort(function (a, b) {
+      return a.startSec - b.startSec || a.midi - b.midi;
+    }).map(function (n) {
+      return {
+        startSec: n.startSec.toFixed(2),
+        endSec: n.endSec.toFixed(2),
+        name: midiToNoteName(n.midi),
+        velocity: n.velocity.toFixed(2)
+      };
+    });
+  }
+
+  return {
+    TYPE: TYPE,
+    validateRecordingResult: validateRecordingResult,
+    midiToNoteName: midiToNoteName,
+    toRows: toRows
+  };
+})();

@@ -3,15 +3,33 @@
   <head>
     <base target="_top">
     <meta charset="utf-8">
-    <style>
-      body {
-        font-family: "Hiragino Sans", "Yu Gothic", "Meiryo", sans-serif;
-        margin: 2rem;
-        color: #222;
-      }
-    </style>
+    <?!= include('css') ?>
   </head>
   <body>
     <h1>楽譜作成アプリ（準備中）</h1>
+
+    <h2>録音して入力（試作）</h2>
+    <div class="row">
+      <button id="btn-record">録音して入力</button>
+      <span class="note">録音ページが新しいタブで開きます。採譜したら「この結果を楽譜アプリに送る」を押してください。</span>
+    </div>
+    <div class="row">
+      <label>うまく届かないとき：録音ページで保存した JSON ファイルを読み込む
+        <input type="file" id="file-input" accept=".json,application/json">
+      </label>
+    </div>
+    <p id="status" class="status"></p>
+
+    <div id="result" hidden>
+      <h2>受け取った録音結果</h2>
+      <p id="result-summary"></p>
+      <table>
+        <thead><tr><th>開始秒</th><th>終了秒</th><th>音名</th><th>強さ</th></tr></thead>
+        <tbody id="result-rows"></tbody>
+      </table>
+    </div>
+
+    <script><?!= include('lib_recording') ?></script>
+    <?!= include('js_app') ?>
   </body>
 </html>

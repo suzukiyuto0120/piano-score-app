@@ -21,3 +21,16 @@ function doGet() {
 function include(name) {
   return HtmlService.createHtmlOutputFromFile(name).getContent();
 }
+
+/**
+ * 録音ページ（GitHub Pages）の URL を返す。画面の「録音して入力」から呼ばれる。
+ * URL はスクリプトプロパティ RECORDER_URL に置く（コードに直書きしない）。
+ * @return {string}
+ */
+function getRecorderUrl() {
+  var url = PropertiesService.getScriptProperties().getProperty('RECORDER_URL');
+  if (!url) {
+    throw new Error('録音ページの URL（スクリプトプロパティ RECORDER_URL）が設定されていません。');
+  }
+  return url;
+}

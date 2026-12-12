@@ -1,0 +1,97 @@
+<script>
+  /*
+   * 画面の動き（クライアント側）。
+   * 録音ページは GitHub Pages にある（GAS の画面ではマイクが使えないため）。
+   * 録音ページを新しいタブで開き、window.opener.postMessage で結果を受け取る。
+   */
+  (function () {
+    var recorderOrigin = null; // 録音ページのオリジン（RECORDER_URL から決める）
+
+    function $(id) { return document.getElementById(id); }
+
+    function setStatus(text, isError) {
+      $('status').textContent = text;
+      $('status').className = 'status' + (isError ? ' error' : '');
+    }
+
+    /** 受け取った結果を確かめて表に出す。 */
+    function showResult(data, via) {
+      var v = RecordingLib.validateRecordingResult(data);
+      if (!v.ok) {
+        setStatus('録音結果を読み取れませんでした: ' + v.reason, true);
+        return;
+      }
+      var tbody = $('result-rows');
+      tbody.innerHTML = '';
+      RecordingLib.toRows(data).forEach(function (r) {
+        var tr = document.createElement('tr');
+        [r.startSec, r.endSec, r.name, r.velocity].forEach(function (text) {
+          var td = document.createElement('td');
+          td.textContent = text;
+          tr.appendChild(td);
+        });
+        tbody.appendChild(tr);
+      });
+      $('result-summary').textContent =
+        data.notes.length + ' 音（エンジン: ' + data.engine + '、録音の長さ: ' + data.durationSec.toFixed(1) +
+        ' 秒、テンポ ' + data.settings.tempo + '、' + data.settings.beats + '/' + data.settings.beatType + ' 拍子）';
+      $('result').hidden = false;
+      setStatus('録音結果を受け取りました（' + via + '）。');
+    }
+
+    // 録音ページからのメッセージ：オリジンと type が一致するものだけ受け取る
+    window.addEventListener('message', function (event) {
+      if (!recorderOrigin || event.origin !== recorderOrigin) return;
+      if (!event.data || event.data.type !== RecordingLib.TYPE) return;
+      showResult(event.data, '録音ページから');
+    });
+
+    // 「録音して入力」
+    $('btn-record').addEventListener('click', function () {
+      // ポップアップがブロックされないよう、クリックしてすぐ空のタブを開いておき、URL が分かってから移動する
+      var win = window.open('', '_blank');
+      if (!win) {
+        setStatus('新しいタブを開けませんでした。ブラウザのポップアップのブロックを解除してください。', true);
+        return;
+      }
+      win.document.title = '録音ページを開いています…';
+      setStatus('録音ページを開いています…');
+      google.script.run
+        .withSuccessHandler(function (url) {
+          var u = new URL(url);
+          recorderOrigin = u.origin;
+          u.searchParams.set('tempo', '100');
+          u.searchParams.set('beats', '4');
+          u.searchParams.set('beatType', '4');
+          u.searchParams.set('returnOrigin', window.location.origin);
+          win.location.href = u.toString();
+          setStatus('録音ページを開きました。録音・採譜して「この結果を楽譜アプリに送る」を押してください。');
+        })
+        .withFailureHandler(function (err) {
+          win.close();
+          setStatus('録音ページを開けませんでした: ' + (err && err.message ? err.message : err), true);
+        })
+        .getRecorderUrl();
+    });
+
+    // 予備：JSON ファイルを読み込む
+    $('file-input').addEventListener('change', function (e) {
+      var file = e.target.files[0];
+      if (!file) return;
+      var reader = new FileReader();
+      reader.onload = function () {
+        var data;
+        try {
+          data = JSON.parse(reader.result);
+        } catch (err) {
+          setStatus('JSON ファイルとして読めませんでした。録音ページで保存したファイルを選んでください。', true);
+          return;
+        }
+        showResult(data, 'ファイルから');
+      };
+      reader.onerror = function () { setStatus('ファイルを読めませんでした。', true); };
+      reader.readAsText(file);
+      e.target.value = '';
+    });
+  })();
+</script>
