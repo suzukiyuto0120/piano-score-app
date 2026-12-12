@@ -17,7 +17,7 @@ const resultKey = (engineId) => 'result:' + engineId;
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
-const engineId = ENGINES[params.get('engine')] ? params.get('engine') : 'basic-pitch';
+const engineId = ENGINES[params.get('engine')] ? params.get('engine') : 'onsets-and-frames';
 
 let recordingBlob = null;
 let playerUrl = null;
