@@ -74,3 +74,29 @@ export function resultFileName(date) {
   const p = (n) => String(n).padStart(2, '0');
   return `録音結果_${date.getFullYear()}${p(date.getMonth() + 1)}${p(date.getDate())}-${p(date.getHours())}${p(date.getMinutes())}.json`;
 }
+
+/** 録音の形式（MIME タイプ）に合う拡張子。iPhone の Safari は mp4（m4a）、Chrome は webm。 */
+export function audioExtension(mimeType) {
+  const t = String(mimeType || '').toLowerCase();
+  if (t.includes('mp4') || t.includes('aac') || t.includes('m4a')) return 'm4a';
+  if (t.includes('ogg')) return 'ogg';
+  if (t.includes('wav')) return 'wav';
+  return 'webm';
+}
+
+/**
+ * 録音を保存するファイル名。カウントインの秒数を名前に入れて、あとで PC で読み込んだときに使う。
+ * 例: 録音_20261213-0105_カウント2.4秒.m4a
+ */
+export function recordingFileName(date, countInSec, mimeType) {
+  const p = (n) => String(n).padStart(2, '0');
+  const sec = Math.round((countInSec || 0) * 100) / 100;
+  return `録音_${date.getFullYear()}${p(date.getMonth() + 1)}${p(date.getDate())}-${p(date.getHours())}${p(date.getMinutes())}` +
+    `_カウント${sec}秒.${audioExtension(mimeType)}`;
+}
+
+/** ファイル名からカウントインの秒数を読む。書いていなければ null。 */
+export function countInFromFileName(name) {
+  const m = /_カウント(\d+(?:\.\d+)?)秒\./.exec(String(name || ''));
+  return m ? Number(m[1]) : null;
+}

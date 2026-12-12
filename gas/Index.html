@@ -98,7 +98,8 @@
           <input type="number" id="set-tempo" min="40" max="208" class="num">
         </label>
       </div>
-      <div class="palette" aria-label="記号パレット">
+      <div class="palette" id="palette" aria-label="記号パレット">
+        <button type="button" class="pal-btn tools-toggle" id="btn-tools" aria-expanded="false">✏️ 入力の道具を開く</button>
         <div class="tabs" role="tablist">
           <button type="button" class="tab" role="tab" data-tab="notes">音符</button>
           <button type="button" class="tab" role="tab" data-tab="rests">休符</button>
@@ -189,6 +190,7 @@
         <label>速さ <input type="range" id="play-speed" min="50" max="150" step="10" value="100"> <span id="play-speed-label"></span></label>
         <label>移調の試聴 <select id="play-transpose"></select></label>
         <button type="button" class="pal-btn" id="play-apply">この移調を楽譜に反映</button>
+        <span class="play-hint mobile-only">音が出ないときは、消音スイッチと音量を確かめてください</span>
       </div>
       <div class="play-confirm" id="play-confirm" hidden>
         <span id="play-confirm-text"></span>

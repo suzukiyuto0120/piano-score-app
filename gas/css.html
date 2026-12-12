@@ -97,6 +97,34 @@
   .confirm-box[hidden] { display: none; }
   .confirm-box input[type=text] { font-size: 1rem; padding: .25rem .4rem; width: 18em; }
   .pal-btn.danger { color: #c5221f; }
+  .tools-toggle, .mobile-only { display: none; }
+  .play-hint { font-size: .85rem; color: #555; }
+
+  /* ---- スマホ表示（幅 768px 未満。SPEC §4.9） ---- */
+  @media (max-width: 767px) {
+    body { margin: .6rem; }
+    h1 { font-size: 1.3rem; margin: .2rem 0 .6rem; }
+    .mobile-only { display: inline; }
+    .pal-btn, .tab, button, select { min-height: 44px; }
+    input, select, textarea { font-size: 16px !important; } /* iPhone の Safari が勝手に拡大しないように */
+    .settings { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem .7rem; padding: .6rem; }
+    .settings .field.wide { grid-column: 1 / -1; }
+    .field input, .field select { width: 100%; box-sizing: border-box; }
+    .field input.num { width: 100%; }
+    .save-bar, .list-head, .edit-row, .play-bar, .import-options, .import-actions { flex-wrap: wrap; }
+    .palette { position: static; }
+    .tools-toggle { display: block; width: 100%; margin-bottom: .4rem; }
+    .palette:not(.open) .tabs, .palette:not(.open) .tab-panel, .palette:not(.open) .current { display: none !important; }
+    .tabs { flex-wrap: wrap; }
+    .tab { padding: .45rem .8rem; }
+    .tool { min-width: 4.4rem; }
+    .score { padding: .2rem; }
+    .search input { width: 100%; }
+    .list-head .search { flex: 1 1 100%; }
+    .score-list td.actions { white-space: normal; }
+    .score-list td.actions button { margin: .15rem; }
+    .confirm-box input[type=text] { width: 100%; }
+  }
   .pal-btn.primary { background: #1a73e8; color: #fff; border-color: #1a73e8; }
   .pal-btn.primary:disabled { background: #9bbcf0; border-color: #9bbcf0; }
   .file-btn { position: relative; overflow: hidden; display: inline-flex; align-items: center; cursor: pointer; }

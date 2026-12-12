@@ -35,6 +35,12 @@
       <div class="beat-text" id="beat-text">録音開始を押すと、1小節分カウントしてから録音が始まります</div>
     </div>
     <p id="rec-status" class="status"></p>
+    <div class="row">
+      <button id="btn-save-audio" disabled>録音をファイルに保存</button>
+      <label class="file-label">録音ファイルを読み込む<input type="file" id="audio-file" accept="audio/*,.m4a,.webm,.wav,.mp3"></label>
+      <label class="small"><input type="checkbox" id="audio-has-count" checked> 読み込む録音は、最初の1小節がカウント</label>
+    </div>
+    <p class="note">iPhone などで採譜に時間がかかるときは、「録音をファイルに保存」して、パソコンの録音ページで「録音ファイルを読み込む」から採譜できます。</p>
   </section>
 
   <section>
@@ -49,6 +55,7 @@
       <button id="btn-transcribe" disabled>採譜する</button>
     </div>
     <p class="note">エンジンを切り替えるとページを読み込み直します（録音は残ります）。</p>
+    <p class="note" id="ios-note" hidden>iPhone では採譜に数分かかることがあります。止まったように見えるときは、上の「録音をファイルに保存」をして、パソコンで採譜してください。</p>
     <progress id="progress" max="100" value="0" hidden></progress>
     <p id="tr-status" class="status"></p>
   </section>

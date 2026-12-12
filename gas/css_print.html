@@ -21,6 +21,16 @@
   .system { display: block; overflow: visible !important; break-inside: avoid; page-break-inside: avoid; }
   .system svg { display: block; width: 100%; height: auto; }
 
+  .howto[hidden] { display: none; }
+
+  /* スマホの画面では紙の見本を画面幅に合わせる（印刷するときは下の @media print で A4 のまま） */
+  @media screen and (max-width: 767px) {
+    .toolbar { padding: .6rem; }
+    .toolbar button { min-height: 44px; width: 100%; }
+    .sheet { width: 100%; padding: 4mm; }
+    .sheet-head h1 { font-size: 16pt; padding: 0 16mm; }
+  }
+
   @media print {
     body { background: #fff; }
     .no-print { display: none !important; }

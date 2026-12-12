@@ -9,7 +9,12 @@
   <body data-score-id="<?= scoreId ?>">
     <div class="no-print toolbar">
       <button type="button" id="btn-print" disabled>🖨 印刷する</button>
-      <div class="howto">
+      <div class="howto" id="howto-ios" hidden>
+        <b>iPhone で印刷・PDF にするには：</b><br>
+        ① 画面の下（または上）の共有ボタン（□に↑）→「<b>プリント</b>」<br>
+        ② 紙に印刷するときはプリンターを選んで「プリント」。PDF にするときは、右上の共有ボタン →「<b>"ファイル"に保存</b>」
+      </div>
+      <div class="howto" id="howto-pc">
         <b>PDF にするには：</b>「印刷する」を押し、印刷の画面で<br>
         ①「送信先」を <b>PDF に保存</b> ② 用紙サイズを <b>A4</b> ③「詳細設定」の <b>ヘッダーとフッター</b> のチェックを外す → 「保存」
       </div>

@@ -230,10 +230,12 @@ var ScoreLib = (function () {
    * 楽譜データを ABC 記法にし、ABC の中のどの文字範囲がどの音符かの表も返す。
    * 表の1件: { start, end, staff: 'upper'|'lower', measure: 楽譜全体の小節番号(0〜), index: 小節内の位置, id: 音符のid（表示だけの休符は null）, filler }
    * @param {object} score ScoreData
+   * @param {{measuresPerLine?:number}} [opts] 1段の小節数（初期値 4。スマホ表示は 2）
    * @return {{abc:string, map:Array<object>}}
    */
-  function scoreToAbcWithMap(score) {
+  function scoreToAbcWithMap(score, opts) {
     var s = score.settings;
+    var perLine = opts && opts.measuresPerLine > 0 ? Math.floor(opts.measuresPerLine) : MEASURES_PER_LINE;
     var header = [
       'X:1',
       'T:' + abcSafeText(score.title),
@@ -249,9 +251,9 @@ var ScoreLib = (function () {
     var abc = header.join('\n') + '\n';
     var map = [];
     var ms = score.measures;
-    for (var start = 0; start < ms.length; start += MEASURES_PER_LINE) {
-      var chunk = ms.slice(start, start + MEASURES_PER_LINE);
-      var isLast = start + MEASURES_PER_LINE >= ms.length;
+    for (var start = 0; start < ms.length; start += perLine) {
+      var chunk = ms.slice(start, start + perLine);
+      var isLast = start + perLine >= ms.length;
       STAFF_VOICES.forEach(function (sv) {
         abc += '[V:' + sv[1] + '] ';
         chunk.forEach(function (m, ci) {

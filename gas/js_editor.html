@@ -379,14 +379,23 @@
     // 画面には「元の楽譜（base）」か「音を入れた後の予告（preview）」のどちらかを描く。
     // マウス位置の判定は、いつも元の楽譜を描いたときの位置（base）で行う（予告で音符がずれても判定がふらつかないように）。
 
+    // スマホ表示（幅 768px 未満）では、1段 2小節にして縦に読む。入力の道具は閉じておく（開くまでタップは「選ぶ」だけ）
+    var NARROW = window.matchMedia ? window.matchMedia('(max-width: 767px)') : null;
+    function isNarrow() { return !!(NARROW && NARROW.matches); }
+    /** 1段の小節数（スマホ表示は 2、PC は 4）。描画と位置の判定で同じ値を使う。 */
+    function perLine() { return isNarrow() ? 2 : ScoreLib.MEASURES_PER_LINE; }
+    var toolsOpen = false;
+    var lastTouch = 0; // 指で触った時刻（指のときはマウスの移動の処理をしない）
+
     var display = null; // 'base' | 'preview'
     var previewKey = null;
     var base = null; // { layout, notes: [{id, staff, measure, index, box}], measureNotes }
 
     /** 楽譜を描き、描いた音符と楽譜データの対応を返す。 */
     function draw(s) {
-      var res = ScoreLib.scoreToAbcWithMap(s);
-      var visual = ABCJS.renderAbc('score', res.abc, { add_classes: true, staffwidth: 900, responsive: 'resize' })[0];
+      var narrow = isNarrow();
+      var res = ScoreLib.scoreToAbcWithMap(s, { measuresPerLine: perLine() });
+      var visual = ABCJS.renderAbc('score', res.abc, { add_classes: true, staffwidth: narrow ? 480 : 900, responsive: 'resize' })[0];
       var tagged = tagElements(visual, res.map);
       tagged.visual = visual;
       return tagged;
@@ -516,7 +525,7 @@
           return bb.x + bb.width / 2;
         }).sort(function (a, b) { return a - b; });
         lines.push({
-          measureStart: l * ScoreLib.MEASURES_PER_LINE,
+          measureStart: l * perLine(),
           bars: bars,
           staffs: { upper: staffLineYs(up), lower: low ? staffLineYs(low) : null }
         });
@@ -577,6 +586,7 @@
       var p = toSvgPoint(evt);
       var hitId = hitNote(p);
       var loc = InputLib.locateClick(p, base.layout);
+      if (isNarrow() && !toolsOpen) return hitId ? { kind: 'select', id: hitId } : null; // スクロール中の誤入力を防ぐ
       if (input.mode === 'mark') return markPlan(p, loc, hitId);
       if (input.mode === 'lyric') return lyricPlan(p, hitId);
       if (input.mode === 'chordname') return chordNamePlan(p);
@@ -630,7 +640,7 @@
       var at = InputLib.findEvent(score, item.id);
       if (!at) return null;
       var ev = at.event;
-      var line = base.layout.lines[Math.floor(at.measure / ScoreLib.MEASURES_PER_LINE)];
+      var line = base.layout.lines[Math.floor(at.measure / perLine())];
       var lineYs = line && line.staffs[at.staff];
       if (!lineYs) return null;
       var plan = { kind: 'mark', mark: input.mark, id: item.id, staff: at.staff, box: item.box, lineYs: lineYs, ev: ev };
@@ -809,7 +819,7 @@
 
     /** 歌詞を書く高さ（上段の下）。 */
     function lyricY(measure) {
-      var line = base.layout.lines[Math.floor(measure / ScoreLib.MEASURES_PER_LINE)];
+      var line = base.layout.lines[Math.floor(measure / perLine())];
       var ys = line.staffs.upper;
       var gap = (ys[4] - ys[0]) / 4;
       return ys[4] + gap * 3.2;
@@ -994,7 +1004,7 @@
     function openChordEditor(measure, beat) {
       var m = score.measures[measure];
       var existing = (m.chords || []).filter(function (c) { return Math.abs(c.beat - beat) < 1e-6; })[0];
-      var line = base.layout.lines[Math.floor(measure / ScoreLib.MEASURES_PER_LINE)];
+      var line = base.layout.lines[Math.floor(measure / perLine())];
       var ys = line.staffs.upper;
       var gap = (ys[4] - ys[0]) / 4;
       var i = measure - line.measureStart;
@@ -1152,6 +1162,7 @@
     }
 
     function onMouseMove(evt) {
+      if (Date.now() - lastTouch < 1000) return; // 指で触ったときは見本を出さない（最初のタップが空振りしないように）
       var plan = planAt(evt);
       var area = $('score');
       if (!plan) { showBase(); setHover(null); area.style.cursor = ''; return; }
@@ -1329,7 +1340,28 @@
     $('sel-delete').addEventListener('click', deleteSelected);
     $('sel-close').addEventListener('click', deselect);
 
+    $('score').addEventListener('touchstart', function () { lastTouch = Date.now(); }, { passive: true });
     $('score').addEventListener('click', onScoreClick);
+
+    // スマホ表示：入力の道具の開け閉め、幅が変わって境目をまたいだら描き直す
+    function syncTools() {
+      $('palette').classList.toggle('open', toolsOpen);
+      $('btn-tools').textContent = toolsOpen ? '✏️ 入力の道具を閉じる' : '✏️ 入力の道具を開く';
+      $('btn-tools').setAttribute('aria-expanded', toolsOpen ? 'true' : 'false');
+    }
+    $('btn-tools').addEventListener('click', function () {
+      toolsOpen = !toolsOpen;
+      syncTools();
+      showBase();
+      setStatus(toolsOpen ? 'パレットで置くものを選んで、五線をタップしてください。まちがえたら「元に戻す」。'
+        : '楽譜の音符をタップすると、その音を選べます（高さを変える・消す）。');
+    });
+    if (NARROW) {
+      var onNarrow = function () { if (score) render(); };
+      if (NARROW.addEventListener) NARROW.addEventListener('change', onNarrow);
+      else if (NARROW.addListener) NARROW.addListener(onNarrow); // 古い Safari
+    }
+    syncTools();
     $('score').addEventListener('mousemove', onMouseMove);
     $('score').addEventListener('mouseleave', onMouseLeave);
     document.addEventListener('keydown', onKeyDown);

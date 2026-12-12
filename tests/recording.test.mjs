@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readGasHtml, loadGasLib } from './helpers/gas.mjs';
-import { buildRecordingResult, isAllowedReturnOrigin, resultFileName, RESULT_TYPE, applyCountIn, beatSec, readSettings } from '../recorder/lib/result.js';
+import { buildRecordingResult, isAllowedReturnOrigin, resultFileName, RESULT_TYPE, applyCountIn, beatSec, readSettings, audioExtension, recordingFileName, countInFromFileName } from '../recorder/lib/result.js';
 
 // GAS 用のファイルを Node で実行して RecordingLib を取り出す
 const html = readGasHtml('lib_recording');
@@ -98,4 +98,15 @@ test('1拍の秒数とカウントイン付きの結果', () => {
   assert.deepEqual(readSettings(new URLSearchParams('tempo=90&beats=3&beatType=4')), { tempo: 90, beats: 3, beatType: 4 });
   const r = buildRecordingResult({ engine: 'onsets-and-frames', notes: [], durationSec: 3.5, params: new URLSearchParams('tempo=90&beats=3'), countInBeats: 3 });
   assert.deepEqual(r.settings, { tempo: 90, beats: 3, beatType: 4, countInBeats: 3 });
+});
+
+test('録音を保存するファイル名（カウントインの秒数入り）と読み取り', () => {
+  const d = new Date(2026, 11, 13, 1, 5);
+  assert.equal(recordingFileName(d, 2.4, 'audio/mp4'), '録音_20261213-0105_カウント2.4秒.m4a');
+  assert.equal(recordingFileName(d, 2.0, 'audio/webm;codecs=opus'), '録音_20261213-0105_カウント2秒.webm');
+  assert.equal(countInFromFileName('録音_20261213-0105_カウント2.4秒.m4a'), 2.4);
+  assert.equal(countInFromFileName('録音_20261213-0105_カウント2秒.webm'), 2);
+  assert.equal(countInFromFileName('ピアノ.m4a'), null);
+  assert.equal(audioExtension('audio/x-m4a'), 'm4a');
+  assert.equal(audioExtension(''), 'webm');
 });

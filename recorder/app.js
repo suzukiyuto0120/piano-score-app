@@ -7,7 +7,7 @@ import { listMicrophones, openMicrophone } from './recorder.js';
 import { decodeBlob } from './audio.js';
 import * as storage from './storage.js';
 import { drawPianoRoll } from './pianoroll.js';
-import { buildRecordingResult, isAllowedReturnOrigin, resultFileName, readSettings, beatSec, applyCountIn } from './lib/result.js';
+import { buildRecordingResult, isAllowedReturnOrigin, resultFileName, readSettings, beatSec, applyCountIn, recordingFileName, countInFromFileName } from './lib/result.js';
 
 const ENGINES = {
   'basic-pitch': { label: 'Basic Pitch', color: '#1f77b4', load: () => import('./engines/basic-pitch.js') },
@@ -43,7 +43,11 @@ function setRecording(blob, countIn) {
   playerUrl = blob ? URL.createObjectURL(blob) : null;
   $('player').src = playerUrl || '';
   $('btn-transcribe').disabled = !blob;
+  $('btn-save-audio').disabled = !blob;
 }
+
+const IS_IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+$('ios-note').hidden = !IS_IOS;
 
 $('settings-text').textContent = `テンポ ♩=${settings.tempo}・${settings.beats}/${settings.beatType} 拍子で録音します（楽譜作成アプリの設定）。`;
 
@@ -57,7 +61,9 @@ async function useMicrophone(deviceId) {
     });
   } catch (e) {
     console.error(e);
-    setStatus($('mic-status'), 'マイクを使えませんでした。ブラウザのアドレス欄の左のアイコンからマイクを「許可」にしてください。', true);
+    setStatus($('mic-status'), IS_IOS
+      ? 'マイクを使えませんでした。アドレス欄の「ぁあ」→「Web サイトの設定」→「マイク」を「許可」にするか、iPhone の「設定」→「Safari」→「マイク」を「許可」にして、ページを読み込み直してください。'
+      : 'マイクを使えませんでした。ブラウザのアドレス欄の左のアイコンからマイクを「許可」にしてください。', true);
     $('btn-start').disabled = true;
     return;
   }
@@ -160,6 +166,42 @@ async function stopRecording(tooLong) {
 }
 
 $('btn-stop').addEventListener('click', () => stopRecording(false));
+
+// 録音だけをファイルに保存する（あとでパソコンで採譜するため）。カウントインの秒数はファイル名に入れる
+$('btn-save-audio').addEventListener('click', () => {
+  if (!recordingBlob) return;
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(recordingBlob);
+  a.download = recordingFileName(new Date(), countInSec, recordingBlob.type);
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  setStatus($('rec-status'), `録音を保存しました（${a.download}）。パソコンの録音ページで「録音ファイルを読み込む」から採譜できます。`);
+});
+
+// 保存した録音を読み込む
+$('audio-file').addEventListener('change', async (e) => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  const fromName = countInFromFileName(file.name);
+  const countIn = fromName != null ? fromName : ($('audio-has-count').checked ? COUNT_IN_SEC : 0);
+  try {
+    await decodeBlob(file); // 読める形式か先に確かめる
+  } catch (err) {
+    console.error(err);
+    setStatus($('rec-status'), 'この録音ファイルは読めませんでした。このページの「録音をファイルに保存」で作ったファイルを選んでください。', true);
+    return;
+  }
+  setRecording(file, countIn);
+  await storage.save(KEY_RECORDING, file);
+  await storage.save(KEY_COUNT_IN, countIn);
+  await Promise.all(Object.keys(ENGINES).map((id) => storage.remove(resultKey(id))));
+  await showResult();
+  await updateSendSection();
+  setStatus($('rec-status'), `「${file.name}」を読み込みました（カウントイン ${countIn.toFixed(1)} 秒を除きます）。下の「採譜する」を押してください。`);
+});
 
 // ---- 3. 採譜 ----
 $('engine').value = engineId;

@@ -79,7 +79,55 @@
       syncSpeedLabel();
     }
 
+    // ---- iPhone・iPad の消音スイッチ対策 ----
+    // 消音スイッチがオンだと、Web Audio（abcjs の再生）は鳴らない。
+    // iOS 17 以降の Safari は navigator.audioSession.type = 'playback' で「音楽の再生」扱いになり、消音スイッチがオンでも鳴る。
+    // それより古い iOS では、無音の音を audio 要素で流し続けると同じ扱いになる（ライブラリは使わず、無音はここで作る）。
+    var IS_IOS = /iP(hone|ad|od)/.test(navigator.userAgent) ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1); // iPadOS は Mac と名乗る
+    var silentAudio = null;
+
+    /** 0.5 秒の無音の WAV（データ URL）。 */
+    function silentWavUrl() {
+      var rate = 8000;
+      var n = rate / 2;
+      var bytes = new Uint8Array(44 + n);
+      var view = new DataView(bytes.buffer);
+      var w = function (o, s) { for (var i = 0; i < s.length; i++) view.setUint8(o + i, s.charCodeAt(i)); };
+      w(0, 'RIFF'); view.setUint32(4, 36 + n, true); w(8, 'WAVE'); w(12, 'fmt ');
+      view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+      view.setUint32(24, rate, true); view.setUint32(28, rate, true); view.setUint16(32, 1, true); view.setUint16(34, 8, true);
+      w(36, 'data'); view.setUint32(40, n, true);
+      for (var i = 0; i < n; i++) bytes[44 + i] = 128; // 8bit の無音
+      var bin = '';
+      for (var j = 0; j < bytes.length; j++) bin += String.fromCharCode(bytes[j]);
+      return 'data:audio/wav;base64,' + btoa(bin);
+    }
+
+    /** 再生ボタンを押したとき（指の操作の中）に呼ぶ。iPhone・iPad 以外では何もしない。 */
+    function unmuteIos() {
+      if (!IS_IOS) return;
+      try {
+        if (navigator.audioSession) { navigator.audioSession.type = 'playback'; return; }
+      } catch (e) { /* 使えなければ下の方法へ */ }
+      if (!silentAudio) {
+        silentAudio = document.createElement('audio');
+        silentAudio.setAttribute('playsinline', '');
+        silentAudio.setAttribute('x-webkit-airplay', 'deny');
+        silentAudio.loop = true;
+        silentAudio.preload = 'auto';
+        silentAudio.src = silentWavUrl();
+      }
+      var p = silentAudio.play();
+      if (p && p.catch) p.catch(function () { /* 鳴らせなくても再生は続ける */ });
+    }
+
+    function releaseIos() {
+      if (silentAudio) silentAudio.pause();
+    }
+
     function start() {
+      unmuteIos();
       if (state === 'paused') {
         synth.resume();
         timer.start();
@@ -142,6 +190,7 @@
       synth = null;
       timer = null;
       unlight();
+      releaseIos();
       setState('stopped');
       if (finished === true) E.setStatus('最後まで再生しました。');
       else if (finished === false) E.setStatus('停止しました。');

@@ -41,6 +41,11 @@
 
     $('btn-print').addEventListener('click', function () { window.print(); });
 
+    // iPhone・iPad では、共有メニューからの印刷の手順を出す
+    var isIos = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    $('howto-ios').hidden = !isIos;
+    $('howto-pc').hidden = isIos;
+
     var id = document.body.getAttribute('data-score-id');
     if (!id) {
       status('印刷する楽譜が指定されていません。編集画面の「印刷用表示」から開いてください。', true);

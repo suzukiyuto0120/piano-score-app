@@ -207,3 +207,14 @@ test('印刷用の ABC は曲名・テンポの表示を外し、小節・歌詞
   assert.match(abc, /^w: か/m);
   assert.equal(abc, ScoreLib.scoreToAbc(s).split('\n').filter((l) => !/^[TQ]:/.test(l)).join('\n'));
 });
+
+test('1段の小節数を変えられる（スマホ表示は2小節）。初期値は今までと同じ', () => {
+  const s = ScoreLib.createEmptyScore();
+  s.measures.push({ upper: [], lower: [], chords: [] });
+  const def = ScoreLib.scoreToAbcWithMap(s);
+  assert.equal(def.abc, ScoreLib.scoreToAbcWithMap(s, { measuresPerLine: 4 }).abc);
+  assert.equal((def.abc.match(/^\[V:RH\]/gm) || []).length, 2); // 5小節 → 4+1
+  const two = ScoreLib.scoreToAbcWithMap(s, { measuresPerLine: 2 });
+  assert.equal((two.abc.match(/^\[V:RH\]/gm) || []).length, 3); // 2+2+1
+  assert.deepEqual(plain([...new Set(two.map.map((m) => m.measure))]), [0, 1, 2, 3, 4]);
+});
