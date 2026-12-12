@@ -32,14 +32,53 @@ GAS の画面ではマイクが使えないため、録音ページだけを Git
 
 ## 開発の始め方
 
-前提: Windows、Google Chrome、Node.js（LTS）、Git for Windows、Claude Code、clasp（`npm install -g @google/clasp`）。
+前提: Mac、Google Chrome、Node.js（LTS）、Git、Claude Code、clasp（`npm install -g @google/clasp`）。
 Apps Script API を https://script.google.com/home/usersettings で有効にしておきます。
+コマンドはすべて Mac の「ターミナル」で、リポジトリのフォルダ（`piano-score-app/`）に移動してから打ちます。
 
-1. このリポジトリを clone し、PowerShell でフォルダに移動する
+1. このリポジトリを clone し、ターミナルでフォルダに移動する
 2. `clasp login` で Google アカウントにログインする
 3. `claude` で Claude Code を起動し、開発手順書のステップ1のプロンプトを貼る
 
-（GAS の作成・push・デプロイの詳しい手順は、ステップ1で Claude Code がここに追記します）
+### GAS プロジェクトを作る（最初の1回だけ）
+
+1. 次のコマンドで、Google ドライブに GAS プロジェクトを作る。
+   ```sh
+   clasp create --type webapp --title "楽譜作成アプリ" --rootDir gas
+   ```
+   - リポジトリの直下に `.clasp.json`（自分のスクリプトID）ができる。このファイルは `.gitignore` に入っていて、コミットされない。
+   - 形は `.clasp.json.example` と同じ。別のパソコンで作業するときは、これをコピーして自分のスクリプトIDを入れる。
+2. `clasp create` が `gas/appsscript.json` を書き換えるので、リポジトリの版に戻す。
+   ```sh
+   git checkout -- gas/appsscript.json
+   ```
+
+### コードを GAS に送る（変更するたび）
+
+1. 次のコマンドで、`gas/` の中身を GAS に送る。
+   ```sh
+   clasp push
+   ```
+   「Manifest file has been updated. Do you want to push and overwrite?」と聞かれたら `y` を押す。
+
+### テストデプロイで画面を確かめる
+
+テスト用 URL は、最後に `clasp push` した内容がそのまま表示されます。開けるのは自分（編集できる人）だけです。
+
+> **注意**：Chrome で複数の Google アカウントにログインしていると、正しいアカウントを選んでも
+> 「現在、ファイルを開くことができません」と出て開けません（GAS の画面は1番目のアカウントで開かれるため）。
+> **シークレットウィンドウ（⌘ + Shift + N）** で開き、GAS を作ったアカウントだけでログインしてください。
+> そのアカウント専用の Chrome プロファイルを作っておいても同じように開けます。
+
+1. 次のコマンドで、Apps Script のエディタを Chrome で開く。
+   ```sh
+   clasp open-script
+   ```
+2. 右上の「デプロイ」→「デプロイをテスト」を押す。
+3. 「ウェブアプリ」の URL（末尾が `/dev`）をコピーし、シークレットウィンドウで開く。
+4. 初回だけ「承認が必要です」と出るので、「アクセスを承認」→ 自分のアカウントを選ぶ →「許可」を押す。
+   「このアプリは Google で確認されていません」と出たら「詳細」→「楽譜作成アプリ（安全ではないページ）に移動」で進む。
+5. 「楽譜作成アプリ（準備中）」と表示されれば成功。
 
 ## 設定値（スクリプトプロパティ）
 

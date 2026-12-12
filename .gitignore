@@ -1,0 +1,11 @@
+# clasp のログイン情報（絶対にコミットしない）
+.clasprc.json
+
+# 自分の GAS プロジェクトのスクリプトID（公開リポジトリに出さない。雛形は .clasp.json.example）
+.clasp.json
+
+# Node.js
+node_modules/
+
+# macOS
+.DS_Store
