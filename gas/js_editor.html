@@ -3,6 +3,7 @@
    * 楽譜エディタの画面（ステップ4：設定パネルと大譜表の表示、ステップ5：パレットとクリック入力）。
    * 楽譜の中身は score（ScoreData）1つだけが正。表示は毎回 score から ABC を作り直して abcjs で描く。
    * 五線の上にマウスを乗せると、入る位置と高さを半透明の音符（ゴースト）で示し、クリックでそこに入れる。
+   * ステップ6：歌詞（上段の音符の下）とコードネーム（上段の上）を、楽譜の上の入力欄で付ける。
    */
   (function () {
     var PRESET_TIMES = ['2/4', '3/4', '4/4', '6/8'];
@@ -24,7 +25,8 @@
 
     // 置くものの状態
     // active が false のときは何も置かない（音符を選ぶだけ）
-    // mode: 'place'（音符・休符を置く）| 'mark'（記号を付け外しする）| null（何もしない。音符を選ぶだけ）
+    // mode: 'place'（音符・休符を置く）| 'mark'（記号を付け外しする）| 'lyric'（歌詞）| 'chordname'（コードネーム）
+    //       | null（何もしない。音符を選ぶだけ）
     var input = { mode: 'place', duration: 'q', rest: false, dots: 0, mark: null, chord: false };
     var selectedId = null;
     var lastMeasure = 0; // 小節の追加・削除の対象（最後にクリックした小節）
@@ -125,6 +127,8 @@
     }
 
     function toolName() {
+      if (input.mode === 'lyric') return '歌詞（上段の音符をクリックして入力）';
+      if (input.mode === 'chordname') return 'コードネーム（上段の上をクリックして入力）';
       if (input.mode === 'mark') return MARK_NAMES[input.mark] + '（音符に乗せてクリックで付ける・消す）';
       if (input.mode !== 'place') return 'なし（音符を選ぶだけ）';
       var name = (input.dots ? '付点' : '') + DURATION_NAMES[input.duration] + (input.rest ? '休符' : '音符');
@@ -148,6 +152,7 @@
       $('btn-undo').disabled = !undoStack.length;
       $('btn-redo').disabled = !redoStack.length;
       syncSelectionRow(sel);
+      if ($('bulk-lyrics')) syncBulk();
     }
 
     /** 「選んだ音」の行（付いているものだけ消すボタンを押せる）。 */
@@ -174,6 +179,21 @@
       Array.prototype.forEach.call(document.querySelectorAll('[data-panel]'), function (p) {
         p.hidden = p.getAttribute('data-panel') !== name;
       });
+      closeEditor(true);
+      var textMode = name === 'lyrics' ? 'lyric' : name === 'chords' ? 'chordname' : null;
+      if (textMode) {
+        if (selectedId) { selectedId = null; render(); }
+        input.mode = textMode;
+      } else if (input.mode === 'lyric' || input.mode === 'chordname') {
+        input.mode = 'place'; // 音符・休符・記号のタブに戻ったら、音符を置く状態に戻す
+      } else {
+        return;
+      }
+      syncPalette();
+      showBase();
+      if (input.mode === 'lyric') setStatus('上段の音符にマウスを乗せてクリックすると、歌詞を入力できます。Tab か Space で次の音符へ、Shift+Tab で前へ、Enter で終わります。');
+      else if (input.mode === 'chordname') setStatus('上段の上にマウスを乗せると、コードを置ける位置に線が出ます。クリックして入力し、Enter で決定します（例：C, G7, Am, F#m7, Bb, C/E）。');
+      else setStatus(toolName() + 'を置きます。五線の上にマウスを乗せると、入る場所に薄く表示されます。');
     }
 
     function onDuration(duration, rest) {
@@ -353,7 +373,7 @@
         return;
       }
       elementsById = tagged.elementsById;
-      base = { layout: readLayout(), notes: tagged.notes, measureNotes: tagged.measureNotes };
+      base = { layout: readLayout(), notes: tagged.notes, measureNotes: tagged.measureNotes, anchors: tagged.anchors };
       display = 'base';
       previewKey = null;
       hoveredId = null;
@@ -370,7 +390,13 @@
     function showPreview(plan, key) {
       if (previewKey === key && display === 'preview') return;
       var r = InputLib.insertEvent(score, { staff: plan.staff, measure: plan.measure, index: plan.index }, placeSpec(plan));
-      if (!r.ok) { showBase(); return; }
+      if (!r.ok) {
+        // この小節に入りきらない：置かずに理由を出す
+        showBase();
+        $('score').style.cursor = 'not-allowed';
+        addText($('ghost'), plan.x + 12, plan.y - 10, r.message, 'ghost-label deny');
+        return;
+      }
       var tagged;
       try {
         tagged = draw(r.score);
@@ -387,8 +413,7 @@
       nodes.forEach(function (n) { n.classList.add('is-preview'); });
       var box = unionBox(nodes);
       if (box) {
-        var label = (input.rest ? toolName() : InputLib.pitchLabel(plan.pitch)) +
-          (r.at.measure !== plan.measure ? '（次の小節へ）' : '');
+        var label = input.rest ? toolName() : InputLib.pitchLabel(plan.pitch);
         addText($('ghost'), box.x2 + 4, box.y1 - 4, label);
       }
     }
@@ -410,6 +435,7 @@
       var byId = {};
       var notes = [];
       var perMeasure = {};
+      var anchors = {}; // 上段の小節ごとの [{ units: 小節の頭からの位置, x: 左端 }]（コードの位置合わせ用）
       visual.lines.forEach(function (line) {
         if (!line.staff) return;
         line.staff.forEach(function (staff) {
@@ -418,10 +444,15 @@
               // abcjs は行の最初の音符だけ、直前の空白から数えることがあるので、範囲の中を探す
               var m = null;
               for (var c = el.startChar; c < el.endChar && !m; c++) m = byStart[c] || null;
-              if (!m || !el.abselem || !m.id) return;
+              if (!m || !el.abselem) return;
               var nodes = el.abselem.elemset.filter(function (n) { return n && n.getBBox; });
+              // 歌詞・コードの文字は、当たり判定の範囲に入れない
+              var shapes = nodes.filter(function (n) { return !/abcjs-(lyric|chord|annotation)/.test((n.getAttribute && n.getAttribute('class')) || ''); });
+              var shapeBox = unionBox(shapes.length ? shapes : nodes);
+              if (m.staff === 'upper' && shapeBox) (anchors[m.measure] = anchors[m.measure] || []).push({ units: m.at, x: shapeBox.x1 });
+              if (!m.id) return;
               byId[m.id] = nodes;
-              var item = { id: m.id, staff: m.staff, measure: m.measure, index: m.index, box: unionBox(nodes) };
+              var item = { id: m.id, staff: m.staff, measure: m.measure, index: m.index, box: shapeBox };
               notes.push(item);
               var key = m.staff + ':' + m.measure;
               (perMeasure[key] = perMeasure[key] || []).push(item);
@@ -432,7 +463,10 @@
       Object.keys(perMeasure).forEach(function (k) {
         perMeasure[k].sort(function (a, b) { return a.index - b.index; });
       });
-      return { elementsById: byId, notes: notes, measureNotes: perMeasure };
+      Object.keys(anchors).forEach(function (k) {
+        anchors[k].sort(function (a, b) { return a.units - b.units; });
+      });
+      return { elementsById: byId, notes: notes, measureNotes: perMeasure, anchors: anchors };
     }
 
     function svg() {
@@ -514,6 +548,8 @@
       var hitId = hitNote(p);
       var loc = InputLib.locateClick(p, base.layout);
       if (input.mode === 'mark') return markPlan(p, loc, hitId);
+      if (input.mode === 'lyric') return lyricPlan(p, hitId);
+      if (input.mode === 'chordname') return chordNamePlan(p);
       if (input.mode !== 'place') return hitId ? { kind: 'select', id: hitId } : null;
 
       var chordMode = input.chord && !input.rest;
@@ -545,7 +581,7 @@
       var centers = notes.map(function (n) { return (n.box.x1 + n.box.x2) / 2; });
       return {
         kind: 'place', staff: loc.staff, measure: loc.measure,
-        index: InputLib.insertionIndex(centers, p.x), pitch: pitch
+        index: InputLib.insertionIndex(centers, p.x), pitch: pitch, x: p.x, y: p.y
       };
     }
 
@@ -694,6 +730,328 @@
       apply(r, name + (on ? 'を付けました。' : 'を消しました。'));
     }
 
+    // ---- 歌詞とコードネーム ----
+
+    /** マウスが、どの行の上段の近く（上は above 段、下は below 段まで）にあるか。 */
+    function upperLineAt(p, above, below) {
+      var found = null;
+      base.layout.lines.forEach(function (line) {
+        var ys = line.staffs.upper;
+        if (!ys) return;
+        var gap = (ys[4] - ys[0]) / 4;
+        var bottom = line.staffs.lower ? Math.min(ys[4] + below * gap, line.staffs.lower[0] - gap) : ys[4] + below * gap;
+        if (p.y >= ys[0] - above * gap && p.y <= bottom) found = { line: line, ys: ys, gap: gap };
+      });
+      if (!found) return null;
+      var bars = found.line.bars;
+      for (var i = 0; i < bars.length; i++) {
+        if (p.x <= bars[i]) {
+          found.measure = found.line.measureStart + i;
+          found.barLeft = i > 0 ? bars[i - 1] : null;
+          found.barRight = bars[i];
+          return found.measure < score.measures.length ? found : null;
+        }
+      }
+      return null;
+    }
+
+    /** 歌詞：マウスの下の上段の音符（音符の下の歌詞の場所でもよい）。 */
+    function lyricPlan(p, hitId) {
+      var item = null;
+      if (hitId) item = base.notes.filter(function (n) { return n.id === hitId; })[0] || null;
+      if (!item) {
+        var area = upperLineAt(p, 2, 9);
+        if (area) {
+          item = (base.measureNotes['upper:' + area.measure] || []).filter(function (n) {
+            return n.box && p.x >= n.box.x1 - HIT_PAD_X && p.x <= n.box.x2 + HIT_PAD_X;
+          })[0] || null;
+        }
+      }
+      if (!item) return null;
+      var at = InputLib.findEvent(score, item.id);
+      if (!at) return null;
+      var plan = { kind: 'lyric', id: item.id, box: item.box, measure: at.measure };
+      if (at.staff !== 'upper') plan.deny = '歌詞は上段の音符に付けます';
+      else if (at.event.type !== 'note') plan.deny = '休符には歌詞を付けません';
+      else plan.text = (at.event.lyrics && at.event.lyrics[0]) || '';
+      return plan;
+    }
+
+    /** 歌詞を書く高さ（上段の下）。 */
+    function lyricY(measure) {
+      var line = base.layout.lines[Math.floor(measure / ScoreLib.MEASURES_PER_LINE)];
+      var ys = line.staffs.upper;
+      var gap = (ys[4] - ys[0]) / 4;
+      return ys[4] + gap * 3.2;
+    }
+
+    function drawLyricGhost(plan) {
+      clearGhost();
+      var layer = $('ghost');
+      if (!layer) return;
+      if (plan.deny) { addText(layer, plan.box.x2 + 6, plan.box.y1 - 6, plan.deny, 'ghost-label deny'); return; }
+      var t = document.createElementNS(SVG_NS, 'text');
+      t.setAttribute('x', String(plan.box.x1));
+      t.setAttribute('y', String(lyricY(plan.measure)));
+      t.setAttribute('class', 'ghost-label');
+      t.textContent = plan.text ? '「' + plan.text + '」を直す' : '歌詞を入力';
+      layer.appendChild(t);
+    }
+
+    /** 上段の小節の中で、拍の位置（四分音符単位）の左右の位置。描いた音符・休符の位置から見積もる。 */
+    function beatX(measure, beat, area) {
+      var units = beat * 4;
+      var list = (base.anchors[measure] || []).slice();
+      list.push({ units: ScoreLib.measureUnits(score.settings), x: area.barRight - area.gap });
+      for (var i = 0; i < list.length; i++) {
+        if (Math.abs(list[i].units - units) < 1e-6) return list[i].x;
+        if (list[i].units > units) {
+          var a = i > 0 ? list[i - 1] : { units: 0, x: (area.barLeft != null ? area.barLeft : list[0].x - area.gap * 2) + area.gap };
+          return a.x + (list[i].x - a.x) * (units - a.units) / (list[i].units - a.units);
+        }
+      }
+      return area.barRight - area.gap;
+    }
+
+    /** コードネーム：上段の上で、一番近い「置ける位置」。 */
+    function chordNamePlan(p) {
+      var area = upperLineAt(p, 7, 1);
+      if (!area) return null;
+      var beats = InputLib.chordPositions(score, area.measure);
+      var chords = score.measures[area.measure].chords || [];
+      chords.forEach(function (c) {
+        if (!beats.some(function (b) { return Math.abs(b - c.beat) < 1e-6; })) beats.push(c.beat);
+      });
+      var best = null;
+      beats.forEach(function (b) {
+        var x = beatX(area.measure, b, area);
+        var d = Math.abs(p.x - x);
+        if (!best || d < best.d) best = { d: d, beat: b, x: x };
+      });
+      if (!best) return null;
+      var existing = chords.filter(function (c) { return Math.abs(c.beat - best.beat) < 1e-6; })[0];
+      return { kind: 'chordname', measure: area.measure, beat: best.beat, x: best.x, ys: area.ys, gap: area.gap, symbol: existing ? existing.symbol : '' };
+    }
+
+    function drawChordNameGhost(plan) {
+      clearGhost();
+      var layer = $('ghost');
+      if (!layer) return;
+      var l = document.createElementNS(SVG_NS, 'line');
+      l.setAttribute('x1', String(plan.x)); l.setAttribute('x2', String(plan.x));
+      l.setAttribute('y1', String(plan.ys[0] - plan.gap * 4)); l.setAttribute('y2', String(plan.ys[4]));
+      l.setAttribute('class', 'ghost-beat');
+      layer.appendChild(l);
+      addText(layer, plan.x + 4, plan.ys[0] - plan.gap * 4.3,
+        plan.symbol ? '「' + plan.symbol + '」を直す' : 'ここにコード（' + beatLabel(plan.beat) + '）');
+    }
+
+    /** 拍の位置の表示（例: 3拍目、2拍目の裏）。 */
+    function beatLabel(beat) {
+      var unit = 4 / score.settings.beatType; // 1拍の長さ（四分音符単位）
+      var n = beat / unit;
+      if (Math.abs(n - Math.round(n)) < 1e-6) return (Math.round(n) + 1) + '拍目';
+      return (Math.floor(n) + 1) + '拍目の途中';
+    }
+
+    // ---- 歌詞をまとめて入力 ----
+
+    var lastLyricId = null; // 最後にクリック（入力）した上段の音符
+
+    function bulkStartId() {
+      var last = $('bulk-start-last');
+      return last.checked && lastLyricId && InputLib.findEvent(score, lastLyricId) ? lastLyricId : null;
+    }
+
+    /** まとめて入力の欄の「どこから」と見本を、今の楽譜に合わせる。 */
+    function syncBulk() {
+      if ($('bulk-lyrics').hidden) return;
+      var at = lastLyricId ? InputLib.findEvent(score, lastLyricId) : null;
+      var canLast = !!(at && at.staff === 'upper' && at.event.type === 'note');
+      $('bulk-start-last').disabled = !canLast;
+      $('bulk-start-last-label').setAttribute('aria-disabled', canLast ? 'false' : 'true');
+      if (!canLast) $('bulk-start-last').checked = false;
+      if (!$('bulk-start-last').checked) document.querySelector('input[name="bulk-start"][value="first"]').checked = true;
+      $('bulk-start-last-text').textContent = canLast
+        ? (at.measure + 1) + '小節目の ' + at.event.pitches.map(InputLib.pitchLabel).join('・') + ' から'
+        : '最後にクリックした音符から（音符をクリックすると選べます）';
+      var syl = InputLib.splitLyrics($('bulk-text').value);
+      var box = $('bulk-preview');
+      box.textContent = '';
+      if (!syl.length) { box.textContent = '歌詞を打つと、ここに区切りが出ます。'; return; }
+      box.appendChild(document.createTextNode(syl.map(function (x) { return x || '＿'; }).join('｜') + '（' + syl.length + '音）'));
+      var r = InputLib.fillLyrics(score, bulkStartId(), syl);
+      if (r.ok && r.overflow > 0) {
+        var w = document.createElement('span');
+        w.className = 'warn';
+        w.textContent = '　音符が' + r.overflow + 'つ足りません（残りは入りません）';
+        box.appendChild(w);
+      }
+    }
+
+    function openBulk() {
+      closeEditor(true);
+      $('bulk-lyrics').hidden = false;
+      syncBulk();
+      $('bulk-text').focus();
+    }
+
+    function applyBulk() {
+      var syl = InputLib.splitLyrics($('bulk-text').value);
+      if (!syl.length) { setStatus('歌詞を打ってから「流し込む」を押してください。', true); return; }
+      var r = InputLib.fillLyrics(score, bulkStartId(), syl);
+      if (!r.ok) { setStatus(r.message, true); return; }
+      apply(r, r.filled + '音に歌詞を入れました。' + (r.overflow > 0 ? '音符が足りないので、最後の' + r.overflow + '音分は入っていません。' : '') +
+        '（元に戻す1回で戻せます）');
+    }
+
+    // 楽譜の上に出す入力欄（歌詞・コードで共用）
+    var editor = null; // { kind: 'lyric'|'chordname', id?, measure?, beat? }
+
+    function editorInput() {
+      var el = $('text-editor');
+      if (el) return el;
+      el = document.createElement('input');
+      el.id = 'text-editor';
+      el.type = 'text';
+      el.className = 'text-editor';
+      el.hidden = true;
+      el.setAttribute('autocomplete', 'off');
+      el.addEventListener('keydown', onEditorKeyDown);
+      el.addEventListener('input', onEditorInput);
+      el.addEventListener('blur', function () { if (editor) closeEditor(true); });
+      document.body.appendChild(el);
+      return el;
+    }
+
+    /** SVG の座標を、ページの座標にする。 */
+    function svgToPage(x, y) {
+      var root = svg();
+      var pt = root.createSVGPoint();
+      pt.x = x; pt.y = y;
+      var c = pt.matrixTransform(root.getScreenCTM());
+      return { x: c.x + window.scrollX, y: c.y + window.scrollY };
+    }
+
+    function placeEditor(el, x, y) {
+      var pos = svgToPage(x, y);
+      el.style.left = Math.max(0, pos.x - 6) + 'px';
+      el.style.top = Math.max(0, pos.y - el.offsetHeight / 2) + 'px';
+    }
+
+    function openLyricEditor(id) {
+      lastLyricId = id;
+      syncBulk();
+      var at = InputLib.findEvent(score, id);
+      var item = base.notes.filter(function (n) { return n.id === id; })[0];
+      if (!at || !item) return;
+      var el = editorInput();
+      editor = { kind: 'lyric', id: id, original: (at.event.lyrics && at.event.lyrics[0]) || '' };
+      el.classList.remove('invalid');
+      el.value = editor.original;
+      el.placeholder = '歌詞';
+      el.hidden = false;
+      clearGhost();
+      setHover(id);
+      placeEditor(el, item.box.x1, lyricY(at.measure) - 4);
+      el.focus();
+      el.select();
+      lastMeasure = at.measure;
+      setStatus(STAFF_NAMES.upper + ' ' + (at.measure + 1) + '小節目の ' + at.event.pitches.map(InputLib.pitchLabel).join('・') +
+        ' の歌詞。Tab か Space で次へ、Shift+Tab で前へ、Enter で終わり、Esc でやめる。');
+    }
+
+    function openChordEditor(measure, beat) {
+      var m = score.measures[measure];
+      var existing = (m.chords || []).filter(function (c) { return Math.abs(c.beat - beat) < 1e-6; })[0];
+      var line = base.layout.lines[Math.floor(measure / ScoreLib.MEASURES_PER_LINE)];
+      var ys = line.staffs.upper;
+      var gap = (ys[4] - ys[0]) / 4;
+      var i = measure - line.measureStart;
+      var x = beatX(measure, beat, { barLeft: i > 0 ? line.bars[i - 1] : null, barRight: line.bars[i], gap: gap });
+      var el = editorInput();
+      editor = { kind: 'chordname', measure: measure, beat: beat, original: existing ? existing.symbol : '' };
+      el.value = editor.original;
+      el.placeholder = '例: C';
+      el.classList.remove('invalid');
+      el.hidden = false;
+      clearGhost();
+      placeEditor(el, x, ys[0] - gap * 3);
+      el.focus();
+      el.select();
+      lastMeasure = measure;
+      setStatus((measure + 1) + '小節目の' + beatLabel(beat) + 'のコードネーム。Enter で決定、Esc でやめる。空にして Enter で消せます。');
+    }
+
+    function chordValid(text) {
+      return !text.trim() || InputLib.normalizeChordSymbol(text) !== null;
+    }
+
+    /** 入力欄を閉じる。save が true なら、変わった内容を楽譜に入れる。 */
+    function closeEditor(save) {
+      if (!editor) return true;
+      var el = $('text-editor');
+      var ed = editor;
+      var value = el.value;
+      if (save && ed.kind === 'chordname' && !chordValid(value)) {
+        if (document.activeElement === el) {
+          setStatus('コードネームの形が正しくありません（例：C, G7, Am, F#m7, Bb, C/E）。直すか、Esc でやめてください。', true);
+          return false;
+        }
+        setStatus('コードネームの形が正しくないので、付けませんでした。', true);
+        save = false;
+      }
+      editor = null;
+      el.hidden = true;
+      if (document.activeElement === el) el.blur();
+      if (!save || value.trim() === ed.original) return true;
+      if (ed.kind === 'lyric') {
+        apply(InputLib.setLyric(score, ed.id, 0, value), value.trim() ? '歌詞「' + value.trim() + '」を付けました。' : '歌詞を消しました。');
+      } else {
+        var sym = InputLib.normalizeChordSymbol(value);
+        apply(InputLib.setChord(score, ed.measure, ed.beat, value),
+          value.trim() ? (ed.measure + 1) + '小節目の' + beatLabel(ed.beat) + 'に ' + sym + ' を付けました。' : 'コードネームを消しました。');
+      }
+      return true;
+    }
+
+    /** 歌詞を決めて、前か次の音符へ移る。 */
+    function moveLyric(dir) {
+      var id = editor.id;
+      closeEditor(true);
+      var next = InputLib.lyricNeighbor(score, id, dir);
+      if (next) openLyricEditor(next.id);
+      else setStatus(dir > 0 ? '最後の音符まで来ました。' : '最初の音符です。');
+    }
+
+    function composing(evt) {
+      return evt.isComposing || evt.keyCode === 229;
+    }
+
+    function onEditorKeyDown(evt) {
+      if (!editor || composing(evt)) return; // 日本語の変換中は、変換に使う
+      if (evt.key === 'Escape') { evt.preventDefault(); var ed = editor; editor = null; $('text-editor').hidden = true; $('text-editor').blur(); setStatus(ed.kind === 'lyric' ? '歌詞の入力をやめました。' : 'コードネームの入力をやめました。'); return; }
+      if (evt.key === 'Enter') { evt.preventDefault(); closeEditor(true); return; }
+      if (editor.kind === 'lyric') {
+        if (evt.key === 'Tab') { evt.preventDefault(); moveLyric(evt.shiftKey ? -1 : 1); return; }
+        if (evt.key === ' ') { evt.preventDefault(); moveLyric(1); return; }
+      }
+    }
+
+    function onEditorInput(evt) {
+      if (!editor) return;
+      var el = $('text-editor');
+      if (editor.kind === 'lyric') {
+        // 日本語入力のまま Space を押すと全角の空白が入るので、それも「次へ」にする
+        if (!evt.isComposing && /[\s　]$/.test(el.value)) {
+          el.value = el.value.replace(/[\s　]+$/, '');
+          moveLyric(1);
+        }
+        return;
+      }
+      el.classList.toggle('invalid', !chordValid(el.value));
+    }
+
     function headCenterX(id, box) {
       var nodes = elementsById[id];
       var head = nodes && nodes[0] && nodes[0].querySelector ? nodes[0].querySelector('.abcjs-notehead') : null;
@@ -770,6 +1128,8 @@
       if (plan.kind === 'select') { showBase(); setHover(plan.id); area.style.cursor = 'pointer'; return; }
       if (plan.kind === 'chord') { showBase(); setHover(plan.id); area.style.cursor = 'crosshair'; drawChordGhost(plan); return; }
       if (plan.kind === 'mark') { showBase(); setHover(null); area.style.cursor = plan.action === 'deny' ? 'not-allowed' : 'pointer'; drawMarkGhost(plan); return; }
+      if (plan.kind === 'lyric') { showBase(); setHover(plan.deny ? null : plan.id); area.style.cursor = plan.deny ? 'not-allowed' : 'text'; drawLyricGhost(plan); return; }
+      if (plan.kind === 'chordname') { showBase(); setHover(null); area.style.cursor = 'text'; drawChordNameGhost(plan); return; }
       area.style.cursor = 'crosshair';
       showPreview(plan, planKey(plan));
     }
@@ -786,6 +1146,12 @@
       if (!plan) return;
       if (plan.kind === 'select') { selectEvent(plan.id); return; }
       if (plan.kind === 'mark') { doMark(plan); onMouseMove(evt); return; }
+      if (plan.kind === 'lyric') {
+        if (plan.deny) { setStatus(plan.deny + '。', true); return; }
+        openLyricEditor(plan.id);
+        return;
+      }
+      if (plan.kind === 'chordname') { openChordEditor(plan.measure, plan.beat); return; }
       if (plan.kind === 'chord') {
         lastMeasure = InputLib.findEvent(score, plan.id).measure;
         apply(InputLib.addPitch(score, plan.id, plan.pitch), InputLib.pitchLabel(plan.pitch) + ' を和音に重ねました。');
@@ -795,10 +1161,10 @@
       selectedId = null;
       var label = input.rest ? toolName() : InputLib.pitchLabel(plan.pitch);
       var r = InputLib.insertEvent(score, { staff: plan.staff, measure: plan.measure, index: plan.index }, placeSpec(plan));
-      if (!r.ok) { setStatus(r.message, true); return; }
+      if (!r.ok) { setStatus(r.message + '。音を短くするか、次の小節に置いてください。', true); return; }
       lastMeasure = r.at.measure;
       apply(r, label + ' を' + STAFF_NAMES[plan.staff] + 'の' + (r.at.measure + 1) + '小節目に置きました。' +
-        (r.at.measure !== plan.measure ? '（小節に入りきらないので次の小節に置きました）' : ''));
+        '');
       onMouseMove(evt);
     }
 
@@ -896,6 +1262,13 @@
       setStatus(input.chord
         ? '和音に追加：音符の上下にマウスを乗せると重ねる音が薄く出ます。クリックで重なります。終わったらもう一度押してください。'
         : '和音に追加を終わりました。');
+    });
+    $('btn-bulk-lyrics').addEventListener('click', openBulk);
+    $('bulk-close').addEventListener('click', function () { $('bulk-lyrics').hidden = true; });
+    $('bulk-apply').addEventListener('click', applyBulk);
+    $('bulk-text').addEventListener('input', syncBulk);
+    Array.prototype.forEach.call(document.querySelectorAll('input[name="bulk-start"]'), function (r) {
+      r.addEventListener('change', syncBulk);
     });
     $('btn-undo').addEventListener('click', undo);
     $('btn-redo').addEventListener('click', redo);

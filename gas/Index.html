@@ -56,6 +56,8 @@
           <button type="button" class="tab" role="tab" data-tab="notes">音符</button>
           <button type="button" class="tab" role="tab" data-tab="rests">休符</button>
           <button type="button" class="tab" role="tab" data-tab="marks">記号</button>
+          <button type="button" class="tab" role="tab" data-tab="lyrics">歌詞</button>
+          <button type="button" class="tab" role="tab" data-tab="chords">コード</button>
           <span class="current">いま選んでいるもの：<b id="current-tool"></b></span>
         </div>
         <div class="tab-panel" data-panel="notes">
@@ -82,6 +84,34 @@
           <button type="button" class="tool" data-mark="flat"><span class="icon icon-text">♭</span>フラット</button>
           <button type="button" class="tool" data-mark="natural"><span class="icon icon-text">♮</span>ナチュラル</button>
           <span class="hint">記号を選んで音符にマウスを乗せると、付く場所が薄く出ます。クリックで付きます。<br>付いている記号は赤で示され、クリックで消せます。</span>
+        </div>
+        <div class="tab-panel" data-panel="lyrics" hidden>
+          <span class="hint">上段の音符をクリックすると、音符の下に歌詞を入力できます（1音に1つ）。<br>
+            <b>Tab</b> か <b>Space</b> で次の音符へ、<b>Shift+Tab</b> で前へ、<b>Enter</b> で終わり。空にすると歌詞を消します。</span>
+          <button type="button" class="pal-btn" id="btn-bulk-lyrics">歌詞をまとめて入力</button>
+          <div class="bulk-lyrics" id="bulk-lyrics" hidden>
+            <div class="bulk-main">
+              <textarea id="bulk-text" rows="3" placeholder="例：かえるのうたが きこえてくるよ"></textarea>
+              <div class="bulk-preview" id="bulk-preview"></div>
+              <div class="bulk-actions">
+                <label><input type="radio" name="bulk-start" value="first" checked> 最初の音符から</label>
+                <label id="bulk-start-last-label"><input type="radio" name="bulk-start" value="last" id="bulk-start-last"> <span id="bulk-start-last-text">最後にクリックした音符から</span></label>
+                <button type="button" class="pal-btn primary" id="bulk-apply">流し込む</button>
+                <button type="button" class="pal-btn" id="bulk-close">閉じる</button>
+              </div>
+            </div>
+            <ul class="bulk-rules">
+              <li>ふつうは <b>1文字＝1音</b></li>
+              <li>小さい「ゃゅょ」「っ」は前の文字と1音（きゃ、ぽっ）。「ー」は1音</li>
+              <li><b>［ ］</b>で囲むと1音（［とう］）</li>
+              <li><b>＿</b> はその音符を歌詞なしにして1つ進む</li>
+              <li>スペース・改行は数えない。英語は「-」で分ける（Hap-py）</li>
+            </ul>
+          </div>
+        </div>
+        <div class="tab-panel" data-panel="chords" hidden>
+          <span class="hint">上段の上にマウスを乗せると、コードを置ける位置に線が出ます。クリックして入力し、<b>Enter</b> で決定。<br>
+            例：C, G7, Am, F#m7, Bb, C/E（形が違うと赤い枠になります）。空にして Enter で消せます。</span>
         </div>
         <div class="edit-row">
           <button type="button" class="pal-btn" id="btn-undo">元に戻す</button>

@@ -219,18 +219,23 @@ var InputLib = (function () {
     if (units > cap) return fail('この長さの音は1小節に入りません。短い音を選んでください。');
     var m = place.measure;
     var index = place.index;
-    if (fill(next.measures[m][place.staff]) + units > cap) {
-      m += 1;
-      index = 0;
-      if (m >= next.measures.length) next.measures.push(emptyMeasure());
-      if (fill(next.measures[m][place.staff]) + units > cap) {
-        return fail('この小節には入りません。音を消すか、小節を追加してください。');
-      }
+    var room = cap - fill(next.measures[m][place.staff]);
+    if (units > room) {
+      // 入りきらない音は置かない（次の小節へは送らない）
+      return fail(room <= 0 ? 'この小節はいっぱいです' : 'この小節には入りません（あと ' + roomLabel(room) + '）');
     }
     next.measures[m][place.staff].splice(index, 0, ev);
     growIfLastFull(next);
     normalizeAccidentals(next);
     return ok(next, { id: ev.id, at: { staff: place.staff, measure: m, index: index } });
+  }
+
+  var ROOM_NAMES = { 16: '全音符', 12: '付点2分音符', 8: '2分音符', 6: '付点4分音符', 4: '4分音符', 3: '付点8分音符', 2: '8分音符', 1: '16分音符' };
+
+  /** 小節の残りの長さの言い方（例: 4 → 「4分音符1つ分」、5 → 「16分音符5つ分」）。 */
+  function roomLabel(units) {
+    if (ROOM_NAMES[units]) return ROOM_NAMES[units] + '1つ分';
+    return '16分音符' + units + 'つ分';
   }
 
   /** 音符を消す（後ろの音が詰まる）。 */
@@ -343,6 +348,174 @@ var InputLib = (function () {
   /** 音の高さが、五線の第5線から何段下か（線と間を1段と数える）。 */
   function stepsForPitch(p, clef) {
     return TOP_LINE[clef] - toDiatonic(p);
+  }
+
+  // ---- コードネーム ----
+
+  var CHORD_KINDS = ['m7b5', 'maj7', 'add9', 'sus4', 'sus2', 'dim7', '7sus4', 'mM7', 'dim', 'aug', 'm7', 'M7', 'm6', 'm9', 'M9', '11', '13', '6', '7', '9', 'm', ''];
+  var CHORD_RE = new RegExp('^([A-G])([#b]?)(' + CHORD_KINDS.map(function (k) { return k.replace(/[#]/g, '\\#'); }).join('|') + ')(?:/([A-G])([#b]?))?$');
+
+  /**
+   * コードネームの形式を調べて整える。全角の英数字や ♯♭ は半角の # b に直す。
+   * @return {(string|null)} 正しければ整えた文字列、間違っていれば null
+   */
+  function normalizeChordSymbol(text) {
+    var t = String(text == null ? '' : text)
+      .replace(/[！-～]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 0xFEE0); })
+      .replace(/♯/g, '#').replace(/♭/g, 'b').replace(/\s+/g, '');
+    return CHORD_RE.test(t) ? t : null;
+  }
+
+  /** 拍の位置（四分音符単位）が同じか。 */
+  function sameBeat(a, b) { return Math.abs(a - b) < 1e-6; }
+
+  /**
+   * コードネームを付ける。同じ位置は置き換え、空なら消す。拍の順に並べる。
+   * @param {number} beat 小節の頭を 0 とした拍の位置（四分音符単位）
+   */
+  function setChord(score, measure, beat, symbol) {
+    var next = clone(score);
+    var m = next.measures[measure];
+    if (!m) return fail('小節が見つかりません。');
+    var text = String(symbol == null ? '' : symbol).trim();
+    var chords = (m.chords || []).filter(function (c) { return !sameBeat(c.beat, beat); });
+    if (text) {
+      var norm = normalizeChordSymbol(text);
+      if (!norm) return fail('コードネームの形が正しくありません（例：C, G7, Am, F#m7, Bb, C/E）。');
+      chords.push({ beat: beat, symbol: norm });
+    }
+    chords.sort(function (a, b) { return a.beat - b.beat; });
+    m.chords = chords;
+    return ok(next);
+  }
+
+  /**
+   * コードネームを置ける位置（四分音符単位）。上段の音符・休符の始まり＋何もないところは拍の頭。
+   * @return {Array<number>}
+   */
+  function chordPositions(score, measure) {
+    var m = score.measures[measure];
+    var total = ScoreLib.measureUnits(score.settings);
+    var step = 16 / score.settings.beatType;
+    var units = [];
+    var used = 0;
+    m.upper.forEach(function (ev) {
+      if (used < total) units.push(used);
+      used += ScoreLib.eventUnits(ev);
+    });
+    for (var u = Math.ceil(used / step) * step; u < total; u += step) {
+      if (units.indexOf(u) < 0) units.push(u);
+    }
+    if (used < total && units.indexOf(used) < 0) units.push(used);
+    return units.sort(function (a, b) { return a - b; }).map(function (x) { return x / 4; });
+  }
+
+  // ---- 歌詞 ----
+
+  /** 上段の音符に歌詞を付ける（空なら消す）。verse は番（0 = 1番）。 */
+  function setLyric(score, id, verse, text) {
+    var next = clone(score);
+    var at = findEvent(next, id);
+    if (!at) return fail('音符が見つかりません。');
+    if (at.staff !== 'upper' || at.event.type !== 'note') return fail('歌詞は上段の音符にだけ付けられます。');
+    var t = String(text == null ? '' : text).replace(/[\r\n]+/g, ' ').trim();
+    var lyrics = (at.event.lyrics || []).slice();
+    while (lyrics.length <= verse) lyrics.push('');
+    lyrics[verse] = t;
+    while (lyrics.length && !lyrics[lyrics.length - 1]) lyrics.pop();
+    if (lyrics.length) at.event.lyrics = lyrics;
+    else delete at.event.lyrics;
+    return ok(next);
+  }
+
+  /** 上段で、前（dir = -1）か次（dir = 1）の音符（休符は飛ばす）。なければ null。 */
+  function lyricNeighbor(score, id, dir) {
+    var list = [];
+    score.measures.forEach(function (m) {
+      m.upper.forEach(function (ev) { if (ev.type === 'note') list.push(ev); });
+    });
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].id === id) return list[i + dir] || null;
+    }
+    return null;
+  }
+
+  var SMALL_KANA = 'ゃゅょぁぃぅぇぉゎっャュョァィゥェォヮッ';
+
+  /**
+   * まとめて打った歌詞を、1音ずつに分ける。
+   * 1文字＝1音。小さい「ゃゅょぁぃぅぇぉゎ」と「っ」は前の文字といっしょ。［ ］で囲むと1音。
+   * ＿ は歌詞なしの1音（'' になる）。空白・改行は数えない。英字・数字は続いた分を1音、「-」で分ける。
+   * @return {Array<string>}
+   */
+  function splitLyrics(text) {
+    var t = String(text == null ? '' : text)
+      .replace(/[［]/g, '[').replace(/[］]/g, ']').replace(/＿/g, '_')
+      .replace(/[０-９Ａ-Ｚａ-ｚ]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 0xFEE0); })
+      .replace(/[－‐]/g, '-');
+    var out = [];
+    var i = 0;
+    while (i < t.length) {
+      var c = t.charAt(i);
+      if (/[\s　]/.test(c) || c === '-') { i++; continue; }
+      if (c === '_') { out.push(''); i++; continue; }
+      if (c === '[') {
+        var end = t.indexOf(']', i + 1);
+        if (end < 0) end = t.length;
+        var inside = t.slice(i + 1, end).replace(/[\s　]+/g, ' ').trim();
+        if (inside) out.push(inside);
+        i = end + 1;
+        continue;
+      }
+      if (c === ']') { i++; continue; }
+      if (/[A-Za-z0-9'’]/.test(c)) {
+        var j = i;
+        while (j < t.length && /[A-Za-z0-9'’]/.test(t.charAt(j))) j++;
+        out.push(t.slice(i, j));
+        i = j;
+        continue;
+      }
+      if (SMALL_KANA.indexOf(c) >= 0 && out.length && out[out.length - 1]) {
+        out[out.length - 1] += c;
+        i++;
+        continue;
+      }
+      out.push(c);
+      i++;
+    }
+    return out;
+  }
+
+  /**
+   * 上段の音符に、startId の音符から順に歌詞（1番）を入れる。休符は飛ばし、小節をまたぐ。
+   * startId が null なら最初の音符から。'' はその音符の歌詞を消す。
+   * @return {{ok:boolean, score?:object, filled?:number, overflow?:number, message?:string}}
+   */
+  function fillLyrics(score, startId, syllables) {
+    var next = clone(score);
+    var notes = [];
+    next.measures.forEach(function (m) {
+      m.upper.forEach(function (ev) { if (ev.type === 'note') notes.push(ev); });
+    });
+    var start = 0;
+    if (startId) {
+      start = -1;
+      for (var i = 0; i < notes.length; i++) if (notes[i].id === startId) start = i;
+      if (start < 0) return fail('始めの音符が見つかりません。上段の音符を選び直してください。');
+    }
+    if (!notes.length) return fail('上段に音符がありません。先に音符を置いてください。');
+    var filled = 0;
+    for (var k = 0; k < syllables.length && start + k < notes.length; k++) {
+      var ev = notes[start + k];
+      var lyrics = (ev.lyrics || []).slice();
+      while (!lyrics.length) lyrics.push('');
+      lyrics[0] = syllables[k];
+      while (lyrics.length && !lyrics[lyrics.length - 1]) lyrics.pop();
+      if (lyrics.length) ev.lyrics = lyrics;
+      else delete ev.lyrics;
+      filled++;
+    }
+    return { ok: true, score: next, filled: filled, overflow: syllables.length - filled };
   }
 
   /** 臨時記号を消して、調号どおりの高さに戻す（和音ならすべての音）。 */
@@ -464,6 +637,7 @@ var InputLib = (function () {
     pitchMidi: pitchMidi,
     findEvent: findEvent,
     insertEvent: insertEvent,
+    roomLabel: roomLabel,
     deleteEvent: deleteEvent,
     changeLength: changeLength,
     toggleTie: toggleTie,
@@ -475,6 +649,13 @@ var InputLib = (function () {
     setDots: setDots,
     setAccidentalAt: setAccidentalAt,
     stepsForPitch: stepsForPitch,
+    normalizeChordSymbol: normalizeChordSymbol,
+    setChord: setChord,
+    chordPositions: chordPositions,
+    setLyric: setLyric,
+    lyricNeighbor: lyricNeighbor,
+    splitLyrics: splitLyrics,
+    fillLyrics: fillLyrics,
     movePitch: movePitch,
     addPitch: addPitch,
     addMeasureAfter: addMeasureAfter,

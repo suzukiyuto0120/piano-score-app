@@ -140,3 +140,56 @@ test('GAS に埋め込むファイルは script 要素1つで全体を囲んで�
   assert.match(html, /\n<\/script>\n$/);
   assert.equal(html.match(/<script/gi).length, 1);
 });
+
+test('歌詞は上段の後の w: 行（歌詞のない音符は *、休符は飛ばし、小節は |）', () => {
+  const s = withMeasure([note('C', 4, 'q', { lyrics: ['か'] }), rest(), note('D', 4), note('E', 4, 'q', { lyrics: ['る'] })]);
+  s.measures.push({ upper: [note('F', 4, 'w', { lyrics: ['の'] })], lower: [], chords: [] });
+  const lines = ScoreLib.scoreToAbc(s).split('\n');
+  const rh = lines.findIndex((l) => l.startsWith('[V:RH]'));
+  assert.equal(lines[rh + 1], 'w: か * る | の');
+  assert.ok(lines[rh + 2].startsWith('[V:LH]'));
+});
+
+test('歌詞がなければ w: 行は出さない。2番があれば2行', () => {
+  assert.ok(!ScoreLib.scoreToAbc(withMeasure([note('C', 4)])).includes('w:'));
+  const abc = ScoreLib.scoreToAbc(withMeasure([note('C', 4, 'q', { lyrics: ['あ', 'い'] }), note('D', 4)]));
+  assert.ok(abc.includes('w: あ *\nw: い *\n'));
+});
+
+test('歌詞の中の ABC の記号は全角に、空白は ~ に', () => {
+  assert.equal(ScoreLib.lyricAbcText('a-b_c*d|e%f'), 'a－b＿c＊d｜e％f');
+  assert.equal(ScoreLib.lyricAbcText(' ひ と '), 'ひ~と');
+  assert.equal(ScoreLib.lyricAbcText(''), '*');
+});
+
+test('コードネームはその位置で始まる音符の前に付く。音符の途中ならその音符に', () => {
+  const s = withMeasure([note('C', 4, 'h'), note('E', 4), note('G', 4)]);
+  s.measures[0].chords = [{ beat: 0, symbol: 'C' }, { beat: 1, symbol: 'Am' }, { beat: 3, symbol: 'G7' }];
+  assert.equal(body(ScoreLib.scoreToAbc(s))[0], '[V:RH] "C""Am"C8 E4 "G7"G4 |]');
+});
+
+test('空いたところの休符はコードの位置で区切る（コードのない空の小節は全休符1つのまま）', () => {
+  const s = withMeasure([note('C', 4)]);
+  s.measures[0].chords = [{ beat: 2, symbol: 'F' }];
+  assert.equal(body(ScoreLib.scoreToAbc(s))[0], '[V:RH] C4 z4 "F"z8 |]');
+  const e = withMeasure([]);
+  e.measures[0].chords = [{ beat: 0, symbol: 'C' }];
+  assert.equal(body(ScoreLib.scoreToAbc(e))[0], '[V:RH] "C"z16 |]');
+  e.measures[0].chords.push({ beat: 3, symbol: 'G' });
+  assert.equal(body(ScoreLib.scoreToAbc(e))[0], '[V:RH] "C"z8 z4 "G"z4 |]');
+});
+
+test('コード付きでも音符の対応表は音符の文字を指す', () => {
+  const s = withMeasure([note('C', 4)]);
+  s.measures[0].chords = [{ beat: 0, symbol: 'C' }];
+  const { abc, map } = ScoreLib.scoreToAbcWithMap(s);
+  const m = map.find((x) => x.id === 'x');
+  assert.equal(abc.slice(m.start, m.end), 'C4');
+});
+
+test('対応表の at は小節の頭からの位置（表示用の休符も）', () => {
+  const s = withMeasure([note('C', 4, '8')]);
+  s.measures[0].chords = [{ beat: 3, symbol: 'G' }];
+  const { map } = ScoreLib.scoreToAbcWithMap(s);
+  assert.deepEqual(plain(map.filter((m) => m.staff === 'upper').map((m) => m.at)), [0, 2, 10, 12]);
+});

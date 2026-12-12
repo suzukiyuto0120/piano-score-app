@@ -87,19 +87,21 @@ test('音を入れると入力位置が進み、小節が埋まると次の小�
   assert.equal(new Set(score.measures[0].upper.map((e) => e.id)).size, 4); // id は重ならない
 });
 
-test('残りに入らない音は次の小節の先頭に入る', () => {
-  const { score } = enter(empty(), [noteSpec([P('C', 4)], 'h'), noteSpec([P('D', 4)], 'q'), noteSpec([P('E', 4)], 'h')]);
-  assert.equal(score.measures[0].upper.length, 2);
-  assert.equal(score.measures[1].upper[0].pitches[0].step, 'E');
+test('入りきらない音は断る（次の小節へ送らない）', () => {
+  const { score } = enter(empty(), [noteSpec([P('C', 4)], 'h'), noteSpec([P('D', 4)], 'q')]);
+  const r = InputLib.insertEvent(score, cur('upper', 0, 2), noteSpec([P('E', 4)], 'h'));
+  assert.equal(r.ok, false);
+  assert.equal(r.message, 'この小節には入りません（あと 4分音符1つ分）');
+  assert.equal(score.measures[1].upper.length, 0);
+  const full = enter(score, [noteSpec([P('E', 4)], 'q')]).score;
+  assert.equal(InputLib.insertEvent(full, cur('upper', 0, 3), noteSpec([P('F', 4)], '16')).message, 'この小節はいっぱいです');
 });
 
-test('次の小節にも入らないときは断る', () => {
-  let s = empty();
-  s = enter(s, [noteSpec([P('C', 4)], 'w')], cur('upper', 1, 0)).score;
-  s = enter(s, [noteSpec([P('C', 4)], 'h'), noteSpec([P('C', 4)], 'q')]).score;
-  const r = InputLib.insertEvent(s, cur('upper', 0, 2), noteSpec([P('E', 4)], 'h'));
-  assert.equal(r.ok, false);
-  assert.match(r.message, /入りません/);
+test('残りの長さの言い方', () => {
+  assert.equal(InputLib.roomLabel(4), '4分音符1つ分');
+  assert.equal(InputLib.roomLabel(6), '付点4分音符1つ分');
+  assert.equal(InputLib.roomLabel(3), '付点8分音符1つ分');
+  assert.equal(InputLib.roomLabel(5), '16分音符5つ分');
 });
 
 test('1小節より長い音は断る', () => {
@@ -325,4 +327,91 @@ test('GAS に埋め込むファイルは script 要素1つで全体を囲んで�
   assert.match(html, /^<script>\n/);
   assert.match(html, /\n<\/script>\n$/);
   assert.equal(html.match(/<script/gi).length, 1);
+});
+
+test('コードネームの形式チェック', () => {
+  for (const ok of ['C', 'G7', 'Am', 'F#m7', 'Bb', 'Cmaj7', 'Bdim', 'Esus4', 'Am7b5', 'C/E', 'F#m/C#', 'D7sus4', 'Cadd9']) {
+    assert.equal(InputLib.normalizeChordSymbol(ok), ok, ok);
+  }
+  for (const ng of ['H', 'Cx', 'Am/', 'c', '', 'Am7 C', 'C/']) {
+    assert.equal(InputLib.normalizeChordSymbol(ng), null, ng);
+  }
+  assert.equal(InputLib.normalizeChordSymbol('Ａｍ'), 'Am');
+  assert.equal(InputLib.normalizeChordSymbol('F♯m'), 'F#m');
+  assert.equal(InputLib.normalizeChordSymbol(' B♭ '), 'Bb');
+});
+
+test('コードを付ける：同じ位置は置き換え、空で消える、拍の順', () => {
+  let s = empty();
+  s = InputLib.setChord(s, 0, 2, 'G').score;
+  s = InputLib.setChord(s, 0, 0, 'Ｃ').score;
+  assert.deepEqual(plain(s.measures[0].chords), [{ beat: 0, symbol: 'C' }, { beat: 2, symbol: 'G' }]);
+  s = InputLib.setChord(s, 0, 2, 'G7').score;
+  assert.deepEqual(plain(s.measures[0].chords), [{ beat: 0, symbol: 'C' }, { beat: 2, symbol: 'G7' }]);
+  s = InputLib.setChord(s, 0, 0, '').score;
+  assert.deepEqual(plain(s.measures[0].chords), [{ beat: 2, symbol: 'G7' }]);
+  assert.equal(InputLib.setChord(s, 0, 1, 'X7').ok, false);
+});
+
+test('コードを置ける位置：音符の始まり＋空いたところの拍の頭', () => {
+  const { score } = enter(empty(), [noteSpec([P('C', 4)], 'h'), noteSpec([P('E', 4)], '8')]);
+  assert.deepEqual(plain(InputLib.chordPositions(score, 0)), [0, 2, 2.5, 3]);
+  assert.deepEqual(plain(InputLib.chordPositions(empty(), 1)), [0, 1, 2, 3]);
+  assert.deepEqual(plain(InputLib.chordPositions(empty({ beats: 6, beatType: 8 }), 0)), [0, 0.5, 1, 1.5, 2, 2.5]);
+});
+
+test('歌詞：上段の音符だけ。空で消える。前後の音符は休符を飛ばし小節をまたぐ', () => {
+  const s = empty();
+  const n = (id, staff = 'upper') => ({ id, type: 'note', duration: 'h', dots: 0, pitches: [P('C', staff === 'upper' ? 4 : 3)], tieToNext: false });
+  s.measures[0].upper = [n('a'), { id: 'r', type: 'rest', duration: 'q', dots: 0 }, { ...n('b'), duration: 'q' }];
+  s.measures[1].upper = [{ ...n('c'), duration: 'w' }];
+  s.measures[0].lower = [{ ...n('l', 'lower'), duration: 'w' }];
+  const r = InputLib.setLyric(s, 'a', 0, ' かえ ');
+  assert.deepEqual(plain(InputLib.findEvent(r.score, 'a').event.lyrics), ['かえ']);
+  assert.equal(InputLib.findEvent(InputLib.setLyric(r.score, 'a', 0, '').score, 'a').event.lyrics, undefined);
+  assert.equal(InputLib.setLyric(s, 'r', 0, 'x').ok, false);
+  assert.equal(InputLib.setLyric(s, 'l', 0, 'x').ok, false);
+  assert.equal(InputLib.lyricNeighbor(s, 'a', 1).id, 'b');
+  assert.equal(InputLib.lyricNeighbor(s, 'b', 1).id, 'c');
+  assert.equal(InputLib.lyricNeighbor(s, 'c', -1).id, 'b');
+  assert.equal(InputLib.lyricNeighbor(s, 'c', 1), null);
+  assert.equal(InputLib.lyricNeighbor(s, 'a', -1), null);
+});
+
+test('まとめて打った歌詞を1音ずつに分ける', () => {
+  const sp = (t) => plain(InputLib.splitLyrics(t));
+  assert.deepEqual(sp('かえるのうた'), ['か', 'え', 'る', 'の', 'う', 'た']);
+  assert.deepEqual(sp('きゃべつ'), ['きゃ', 'べ', 'つ']);
+  assert.deepEqual(sp('ぽっぽっぽ'), ['ぽっ', 'ぽっ', 'ぽ']);
+  assert.deepEqual(sp('ゴーゴー'), ['ゴ', 'ー', 'ゴ', 'ー']);
+  assert.deepEqual(sp('［とう］きょう'), ['とう', 'きょ', 'う']);
+  assert.deepEqual(sp('[空]が'), ['空', 'が']);
+  assert.deepEqual(sp('あ＿い'), ['あ', '', 'い']);
+  assert.deepEqual(sp('あ_い'), ['あ', '', 'い']);
+  assert.deepEqual(sp('かえるの　うた\nが'), ['か', 'え', 'る', 'の', 'う', 'た', 'が']);
+  assert.deepEqual(sp('Hap-py day'), ['Hap', 'py', 'day']);
+  assert.deepEqual(sp('Ｈａｐ－ｐｙ'), ['Hap', 'py']);
+  assert.deepEqual(sp(''), []);
+});
+
+test('歌詞を音符に流し込む（休符を飛ばし小節をまたぐ、後ろは残る、足りない分を数える）', () => {
+  const s = empty();
+  const n = (id, extra = {}) => ({ id, type: 'note', duration: 'h', dots: 0, pitches: [P('C', 4)], tieToNext: false, ...extra });
+  s.measures[0].upper = [n('a'), { id: 'r', type: 'rest', duration: 'h', dots: 0 }];
+  s.measures[1].upper = [n('b'), n('c', { lyrics: ['の'] })];
+  s.measures[2].upper = [n('d', { lyrics: ['こ'] })];
+  s.measures[0].lower = [{ ...n('l'), duration: 'w' }];
+  const lyr = (sc, id) => { const l = InputLib.findEvent(sc, id).event.lyrics; return l && plain(l); };
+  const r = InputLib.fillLyrics(s, null, ['か', 'え']);
+  assert.equal(r.filled, 2);
+  assert.equal(r.overflow, 0);
+  assert.deepEqual([lyr(r.score, 'a'), lyr(r.score, 'b'), lyr(r.score, 'c'), lyr(r.score, 'd')], [['か'], ['え'], ['の'], ['こ']]);
+  assert.equal(lyr(r.score, 'l'), undefined);
+  const mid = InputLib.fillLyrics(s, 'c', ['', 'う', 'た', 'が']);
+  assert.equal(lyr(mid.score, 'c'), undefined);
+  assert.deepEqual(lyr(mid.score, 'd'), ['う']);
+  assert.equal(mid.filled, 2);
+  assert.equal(mid.overflow, 2);
+  assert.equal(InputLib.fillLyrics(s, 'zz', ['あ']).ok, false);
+  assert.equal(InputLib.fillLyrics(empty(), null, ['あ']).ok, false);
 });

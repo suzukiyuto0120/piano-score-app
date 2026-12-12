@@ -125,20 +125,41 @@ var ScoreLib = (function () {
     return out;
   }
 
+  /** コードネームを ABC の "..." にする（" は取り除く）。 */
+  function chordAbc(symbol) {
+    return '"' + String(symbol).replace(/"/g, '') + '"';
+  }
+
+  /** 長さ units の休符を、区切り位置 cuts（小節の頭からの位置）で分けて作る。 */
+  function fillerSegments(from, to, cuts) {
+    var points = [from].concat(cuts.filter(function (c) { return c > from && c < to; }), [to]);
+    var out = [];
+    for (var i = 0; i + 1 < points.length; i++) {
+      out.push({ at: points[i], units: points[i + 1] - points[i] });
+    }
+    return out;
+  }
+
   /**
    * 1段・1小節分を ABC の部品の列にする。拍が足りない分は表示だけ休符で埋める（filler: true）。
    * 空の小節は、1小節ちょうどの長さの休符1つにする（abcjs はどの拍子でも小節の真ん中の全休符で描く）。
-   * @return {Array<{text:string, id:(string|null), index:number, filler:boolean}>}
+   * chords を渡すと（上段のみ）、その位置で始まる音符・休符の前にコードネームを付ける。
+   * 表示用の休符はコードの位置で区切る。音符の途中に当たるコードは、その音符に付ける。
+   * @return {Array<{pre:string, text:string, id:(string|null), index:number, filler:boolean, at:number}>} pre はコードネーム、at は小節の頭からの位置（16分音符単位）
    */
-  function measureTokens(events, settings) {
-    if (events.length === 0) {
-      return [{ text: 'z' + abcLength(measureUnits(settings)), id: null, index: 0, filler: true }];
+  function measureTokens(events, settings, chords) {
+    var total = measureUnits(settings);
+    var chordAt = (chords || []).map(function (c) { return { units: Math.round(c.beat * 4), symbol: c.symbol }; })
+      .filter(function (c) { return c.units >= 0 && c.units < total; })
+      .sort(function (a, b) { return a.units - b.units; });
+    function prefix(from, to) {
+      return chordAt.filter(function (c) { return c.units >= from && c.units < to; })
+        .map(function (c) { return chordAbc(c.symbol); }).join('');
     }
     var tokens = [];
     var used = 0;
     events.forEach(function (ev, i) {
       var units = eventUnits(ev);
-      used += units;
       var text;
       if (ev.type === 'rest') {
         text = 'z' + abcLength(units);
@@ -147,15 +168,54 @@ var ScoreLib = (function () {
         var body = pitches.length > 1 ? '[' + pitches.join('') + ']' : pitches[0];
         text = body + abcLength(units) + (ev.tieToNext ? '-' : '');
       }
-      tokens.push({ text: text, id: ev.id, index: i, filler: false });
+      tokens.push({ pre: prefix(used, used + units), text: text, id: ev.id, index: i, filler: false, at: used });
+      used += units;
     });
-    var remain = measureUnits(settings) - used;
-    if (remain > 0) {
-      restsFor(remain).forEach(function (r) {
-        tokens.push({ text: r, id: null, index: events.length, filler: true });
+    if (used < total) {
+      var cuts = chordAt.map(function (c) { return c.units; });
+      var whole = events.length === 0 && cuts.every(function (c) { return c === 0; });
+      var segments = whole ? [{ at: 0, units: total }] : fillerSegments(used, total, cuts);
+      segments.forEach(function (seg) {
+        var rests = whole ? ['z' + abcLength(total)] : restsFor(seg.units);
+        var at = seg.at;
+        rests.forEach(function (r, ri) {
+          var pre = ri === 0 ? prefix(seg.at, seg.at + seg.units) : '';
+          tokens.push({ pre: pre, text: r, id: null, index: events.length, filler: true, at: at });
+          at += r === 'z' ? 1 : Number(r.slice(1));
+        });
       });
     }
     return tokens;
+  }
+
+  /** 歌詞を ABC の w: 行で使える形にする（区切りなどの記号を全角に、空白は ~）。 */
+  function lyricAbcText(text) {
+    var t = String(text || '').trim()
+      .replace(/-/g, '－').replace(/_/g, '＿').replace(/\*/g, '＊').replace(/\|/g, '｜')
+      .replace(/\\/g, '＼').replace(/%/g, '％').replace(/~/g, '〜').replace(/[\r\n]+/g, ' ')
+      .replace(/\s+/g, '~');
+    return t || '*';
+  }
+
+  /** 1段分（数小節）の歌詞の w: 行。歌詞が1つもない番は出さない。 */
+  function lyricLines(chunk) {
+    var verses = 0;
+    chunk.forEach(function (m) {
+      m.upper.forEach(function (ev) {
+        if (ev.type === 'note' && ev.lyrics) {
+          ev.lyrics.forEach(function (l, v) { if (l) verses = Math.max(verses, v + 1); });
+        }
+      });
+    });
+    var lines = [];
+    for (var v = 0; v < verses; v++) {
+      var parts = chunk.map(function (m) {
+        return m.upper.filter(function (ev) { return ev.type === 'note'; })
+          .map(function (ev) { return lyricAbcText(ev.lyrics && ev.lyrics[v]); }).join(' ');
+      });
+      lines.push('w: ' + parts.join(' | '));
+    }
+    return lines;
   }
 
   /** ABC のヘッダーで表示が壊れる文字を置き換える。 */
@@ -196,13 +256,17 @@ var ScoreLib = (function () {
         abc += '[V:' + sv[1] + '] ';
         chunk.forEach(function (m, ci) {
           if (ci > 0) abc += ' | ';
-          measureTokens(m[sv[0]], s).forEach(function (t, ti) {
+          measureTokens(m[sv[0]], s, sv[0] === 'upper' ? m.chords : null).forEach(function (t, ti) {
             if (ti > 0) abc += ' ';
-            map.push({ start: abc.length, end: abc.length + t.text.length, staff: sv[0], measure: start + ci, index: t.index, id: t.id, filler: t.filler });
+            abc += t.pre;
+            map.push({ start: abc.length, end: abc.length + t.text.length, staff: sv[0], measure: start + ci, index: t.index, id: t.id, filler: t.filler, at: t.at });
             abc += t.text;
           });
         });
         abc += (isLast ? ' |]' : ' |') + '\n';
+        if (sv[0] === 'upper') {
+          lyricLines(chunk).forEach(function (line) { abc += line + '\n'; });
+        }
       });
     }
     return { abc: abc, map: map };
@@ -232,6 +296,7 @@ var ScoreLib = (function () {
     keyLabel: keyLabel,
     scoreToAbc: scoreToAbc,
     scoreToAbcWithMap: scoreToAbcWithMap,
+    lyricAbcText: lyricAbcText,
     measureUnits: measureUnits,
     eventUnits: eventUnits,
     keyAlter: keyAlter,
