@@ -74,6 +74,16 @@
   .play-confirm { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; margin: .3rem 0; padding: .5rem .6rem;
     background: #fff8e1; border: 1px solid #f9a825; border-radius: 6px; }
   .play-confirm[hidden] { display: none; }
+  .sep { display: inline-block; width: 1rem; }
+  .file-btn { position: relative; overflow: hidden; display: inline-flex; align-items: center; cursor: pointer; }
+  .file-btn input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+  .import-panel { margin: .6rem 0; padding: .6rem .8rem; background: #e8f0fe; border: 2px solid #1a73e8; border-radius: 8px; }
+  .import-panel[hidden] { display: none; }
+  .import-panel h3 { margin: 0 0 .3rem; font-size: 1.1rem; }
+  .import-options, .import-actions { display: flex; flex-wrap: wrap; gap: .5rem 1.2rem; align-items: center; margin: .4rem 0; }
+  .import-options label, .import-actions label { display: flex; align-items: center; gap: .3rem; font-size: .95rem; }
+  .import-options input[type=number] { width: 4.5em; font-size: .95rem; }
+  .import-preview { background: #fff; max-height: 420px; overflow: auto; }
   .score .is-playing, .score .is-playing path { fill: #188038; stroke: #188038; }
   .bulk-lyrics { flex-basis: 100%; display: flex; gap: 1rem; flex-wrap: wrap; padding: .5rem; background: #f8f9fa; border: 1px solid #ddd; border-radius: 6px; }
   .bulk-lyrics[hidden] { display: none; }

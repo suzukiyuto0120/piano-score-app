@@ -26,3 +26,14 @@ table { border-collapse: collapse; font-size: .9rem; margin: .4rem 0; }
 th, td { border: 1px solid #ccc; padding: .2rem .6rem; text-align: left; }
 th { background: #f5f5f5; }
 .cols { display: flex; gap: 2rem; flex-wrap: wrap; align-items: flex-start; }
+.settings { font-size: 1.05rem; font-weight: bold; color: #174ea6; }
+.small { font-size: .9rem; color: #444; }
+.metronome { display: flex; align-items: center; gap: 1rem; margin: .8rem 0; padding: .8rem 1rem; border: 1px solid #ddd; border-radius: 8px; background: #fafafa; max-width: 640px; }
+.beat-light { width: 56px; height: 56px; border-radius: 50%; background: #ddd; flex: none; transition: background .08s; }
+.beat-light.flash { background: #2ca02c; }
+.beat-light.flash.count { background: #f9a825; }
+.beat-light.flash.first { box-shadow: 0 0 0 5px rgba(44,160,44,.3); }
+.beat-text { font-size: 1.15rem; }
+.beat-text b { font-size: 2.2rem; margin-right: .4rem; }
+.metronome.counting { border-color: #f9a825; background: #fff8e1; }
+.metronome.recording { border-color: #c00; background: #fdecea; }

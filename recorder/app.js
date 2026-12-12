@@ -1,26 +1,33 @@
 /**
- * 録音ページ（試作A）の画面制御。
- * 流れ: 録音 → 保存（IndexedDB） → 選んだエンジンで採譜 → 結果を保存 → 2エンジンの結果を並べて表示
+ * 録音ページの画面制御。
+ * 流れ: マイクの準備 → 録音（1小節のカウントイン＋目で見るメトロノーム） → 保存（IndexedDB）
+ *       → 選んだエンジンで採譜 → ピアノロールで確認 → 楽譜アプリに送る（または JSON に保存）
  */
-import { startRecording } from './recorder.js';
+import { listMicrophones, openMicrophone } from './recorder.js';
 import { decodeBlob } from './audio.js';
 import * as storage from './storage.js';
-import { toTableRows, compareResults } from './lib/notes.js';
 import { drawPianoRoll } from './pianoroll.js';
-import { buildRecordingResult, isAllowedReturnOrigin, resultFileName } from './lib/result.js';
+import { buildRecordingResult, isAllowedReturnOrigin, resultFileName, readSettings, beatSec, applyCountIn } from './lib/result.js';
 
 const ENGINES = {
   'basic-pitch': { label: 'Basic Pitch', color: '#1f77b4', load: () => import('./engines/basic-pitch.js') },
   'onsets-and-frames': { label: 'Onsets and Frames', color: '#d62728', load: () => import('./engines/onsets-and-frames.js') },
 };
 const KEY_RECORDING = 'recording';
+const KEY_COUNT_IN = 'countInSec';
 const resultKey = (engineId) => 'result:' + engineId;
+const MAX_SEC = 180; // 録音の最大長（カウントインの後）
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 const engineId = ENGINES[params.get('engine')] ? params.get('engine') : 'onsets-and-frames';
+const settings = readSettings(params);
+const BEAT_SEC = beatSec(settings);
+const COUNT_IN_SEC = BEAT_SEC * settings.beats;
 
+let mic = null;
 let recordingBlob = null;
+let countInSec = 0; // 保存した録音のカウントインの長さ
 let playerUrl = null;
 let session = null;
 
@@ -29,53 +36,132 @@ function setStatus(el, text, isError = false) {
   el.classList.toggle('error', isError);
 }
 
-function setRecording(blob) {
+function setRecording(blob, countIn) {
   recordingBlob = blob;
+  countInSec = countIn || 0;
   if (playerUrl) URL.revokeObjectURL(playerUrl);
   playerUrl = blob ? URL.createObjectURL(blob) : null;
   $('player').src = playerUrl || '';
   $('btn-transcribe').disabled = !blob;
 }
 
-// ---- 1. 録音 ----
-$('btn-start').addEventListener('click', async () => {
-  setStatus($('rec-status'), '');
+$('settings-text').textContent = `テンポ ♩=${settings.tempo}・${settings.beats}/${settings.beatType} 拍子で録音します（楽譜アプリの設定）。`;
+
+// ---- 1. マイクの準備 ----
+async function useMicrophone(deviceId) {
+  if (mic) mic.close();
+  mic = null;
   try {
-    session = await startRecording((level) => {
+    mic = await openMicrophone(deviceId, (level) => {
       $('meter-bar').style.width = Math.min(100, level * 100) + '%';
     });
   } catch (e) {
     console.error(e);
-    setStatus($('rec-status'), 'マイクを使えませんでした。ブラウザのアドレス欄の左のアイコンからマイクを「許可」にしてください。', true);
+    setStatus($('mic-status'), 'マイクを使えませんでした。ブラウザのアドレス欄の左のアイコンからマイクを「許可」にしてください。', true);
+    $('btn-start').disabled = true;
     return;
   }
+  const list = await listMicrophones();
+  const select = $('mic-select');
+  select.innerHTML = '';
+  list.forEach((d, i) => {
+    const o = document.createElement('option');
+    o.value = d.deviceId;
+    o.textContent = d.label || `マイク ${i + 1}`;
+    select.appendChild(o);
+  });
+  if (mic.deviceId) select.value = mic.deviceId;
+  $('mic-select-label').hidden = list.length < 2;
+  $('btn-mic').textContent = '🎤 マイクを使っています';
+  $('btn-mic').disabled = true;
+  $('btn-start').disabled = false;
+  setStatus($('mic-status'), 'マイクの準備ができました。');
+}
+
+$('btn-mic').addEventListener('click', () => useMicrophone(null));
+$('mic-select').addEventListener('change', () => useMicrophone($('mic-select').value));
+
+// ---- 2. 録音（カウントインと目で見るメトロノーム） ----
+let clickCtx = null;
+
+function clickSound(first) {
+  if (!$('click-sound').checked) return;
+  if (!clickCtx) clickCtx = new AudioContext();
+  const osc = clickCtx.createOscillator();
+  const gain = clickCtx.createGain();
+  osc.frequency.value = first ? 1500 : 1000;
+  gain.gain.setValueAtTime(0.3, clickCtx.currentTime);
+  gain.gain.exponentialRampToValueAtTime(0.001, clickCtx.currentTime + 0.08);
+  osc.connect(gain).connect(clickCtx.destination);
+  osc.start();
+  osc.stop(clickCtx.currentTime + 0.09);
+}
+
+/** 拍ごとの表示を更新する（カウントイン中は「1・2・3・4」、その後は録音中の拍）。 */
+function showBeat(beatIndex) {
+  const counting = beatIndex < settings.beats;
+  const inBar = beatIndex % settings.beats;
+  const light = $('beat-light');
+  light.className = 'beat-light flash' + (counting ? ' count' : '') + (inBar === 0 ? ' first' : '');
+  setTimeout(() => { light.className = 'beat-light'; }, Math.min(150, BEAT_SEC * 500));
+  $('metronome').className = 'metronome ' + (counting ? 'counting' : 'recording');
+  $('beat-text').innerHTML = counting
+    ? `<b>${inBar + 1}</b>カウント中…まだ弾かないでください（${settings.beats} まで数えたら弾き始めます）`
+    : `<b>${inBar + 1}</b>録音中（${Math.floor(beatIndex / settings.beats)} 小節目）`;
+  clickSound(inBar === 0);
+}
+
+$('btn-start').addEventListener('click', () => {
+  if (!mic) return;
+  setStatus($('rec-status'), '');
+  const rec = mic.record();
   const started = performance.now();
-  const timer = setInterval(() => {
-    $('rec-time').textContent = ((performance.now() - started) / 1000).toFixed(1) + ' 秒';
-  }, 100);
-  session.timer = timer;
+  let lastBeat = -1;
+  session = { rec, started, raf: 0 };
+  const loop = () => {
+    const sec = (performance.now() - started) / 1000;
+    const beat = Math.floor(sec / BEAT_SEC);
+    if (beat !== lastBeat) { lastBeat = beat; showBeat(beat); }
+    const after = sec - COUNT_IN_SEC;
+    $('rec-time').textContent = (after < 0 ? 'カウント中' : after.toFixed(1) + ' 秒');
+    if (after >= MAX_SEC) { stopRecording(true); return; }
+    session.raf = requestAnimationFrame(loop);
+  };
+  loop();
   $('btn-start').disabled = true;
   $('btn-stop').disabled = false;
   $('btn-transcribe').disabled = true;
-  setStatus($('rec-status'), '録音中です。弾き終わったら「停止」を押してください。');
+  $('mic-select').disabled = true;
 });
 
-$('btn-stop').addEventListener('click', async () => {
-  $('btn-stop').disabled = true;
-  clearInterval(session.timer);
-  const blob = await session.stop();
+async function stopRecording(tooLong) {
+  if (!session) return;
+  const s = session;
   session = null;
+  cancelAnimationFrame(s.raf);
+  $('btn-stop').disabled = true;
+  const blob = await s.rec.stop();
   $('btn-start').disabled = false;
-  setRecording(blob);
+  $('mic-select').disabled = false;
+  $('metronome').className = 'metronome';
+  $('beat-text').textContent = '録音開始を押すと、1小節分カウントしてから録音が始まります';
+  if ((performance.now() - s.started) / 1000 < COUNT_IN_SEC + 0.5) {
+    setStatus($('rec-status'), 'カウントインの途中で止めたので、録音しませんでした。もう一度「録音開始」を押してください。', true);
+    return;
+  }
+  setRecording(blob, COUNT_IN_SEC);
   // 新しい録音なので、前の採譜結果は消す
   await storage.save(KEY_RECORDING, blob);
+  await storage.save(KEY_COUNT_IN, COUNT_IN_SEC);
   await Promise.all(Object.keys(ENGINES).map((id) => storage.remove(resultKey(id))));
-  await showResults();
+  await showResult();
   await updateSendSection();
-  setStatus($('rec-status'), '録音しました。下の「採譜する」を押してください。');
-});
+  setStatus($('rec-status'), (tooLong ? '3分たったので自動で止めました。' : '録音しました。') + '下の「採譜する」を押してください。');
+}
 
-// ---- 2. 採譜 ----
+$('btn-stop').addEventListener('click', () => stopRecording(false));
+
+// ---- 3. 採譜 ----
 $('engine').value = engineId;
 $('engine').addEventListener('change', () => {
   // TensorFlow.js の版が違う2つのエンジンを同じページに読み込まないよう、ページを読み込み直す
@@ -96,7 +182,7 @@ async function runTranscription() {
   progress.value = 0;
   const t0 = performance.now();
   try {
-    setStatus($('tr-status'), engine.label + ' を読み込んでいます…（初回は時間がかかります）');
+    setStatus($('tr-status'), engine.label + ' を読み込んでいます…（初回は1分ほどかかることがあります）');
     const mod = await engine.load();
     await mod.load();
     setStatus($('tr-status'), engine.label + ' で採譜しています…');
@@ -104,8 +190,8 @@ async function runTranscription() {
     const notes = await mod.transcribe(buffer, (p) => { progress.value = p; });
     const sec = ((performance.now() - t0) / 1000).toFixed(1);
     await storage.save(resultKey(engineId), { notes, seconds: Number(sec), durationSec: buffer.duration });
-    setStatus($('tr-status'), `${engine.label} で採譜しました（${notes.length} 音、${sec} 秒）。もう一方のエンジンに切り替えると見比べられます。`);
-    await showResults();
+    setStatus($('tr-status'), `採譜しました（${sec} 秒かかりました）。下で結果を確かめて、楽譜アプリに送ってください。`);
+    await showResult();
     await updateSendSection();
   } catch (e) {
     console.error(e);
@@ -113,39 +199,36 @@ async function runTranscription() {
   } finally {
     progress.hidden = true;
     $('btn-transcribe').disabled = !recordingBlob;
-    $('btn-start').disabled = false;
+    $('btn-start').disabled = !mic;
   }
 }
 
-// ---- 3. 結果 ----
-function fillTable(tbody, rows, cols) {
-  tbody.innerHTML = '';
-  for (const r of rows) {
-    const tr = document.createElement('tr');
-    for (const c of cols) {
-      const td = document.createElement('td');
-      td.textContent = r[c];
-      tr.appendChild(td);
-    }
-    tbody.appendChild(tr);
-  }
+// ---- 4. 結果（カウントインの分を引いたもの） ----
+
+/** いま選んでいるエンジンの結果から RecordingResult を作る。結果が無ければ null。 */
+async function currentResult() {
+  const saved = await storage.load(resultKey(engineId));
+  if (!saved) return null;
+  const countIn = countInSec > 0 ? Math.round(countInSec / BEAT_SEC) : 0;
+  return buildRecordingResult({
+    engine: engineId,
+    notes: applyCountIn(saved.notes, countInSec),
+    durationSec: (saved.durationSec || 0) - countInSec,
+    params,
+    countInBeats: countIn,
+  });
 }
 
-async function showResults() {
-  const results = {};
-  for (const id of Object.keys(ENGINES)) {
-    results[id] = (await storage.load(resultKey(id))) || null;
-    const notes = results[id] ? results[id].notes : [];
-    fillTable(document.querySelector(`#table-${id} tbody`), toTableRows(notes), ['startSec', 'endSec', 'name', 'velocity']);
-    $('count-' + id).textContent = results[id] ? `（${notes.length} 音、${results[id].seconds} 秒かかった）` : '（未実行）';
+async function showResult() {
+  const result = await currentResult();
+  const engine = ENGINES[engineId];
+  if (!result) {
+    $('result-text').textContent = '採譜すると、ここに音の並び（ピアノロール）が出ます。';
+    drawPianoRoll($('roll'), []);
+    return;
   }
-  const a = results['basic-pitch'] ? results['basic-pitch'].notes : [];
-  const b = results['onsets-and-frames'] ? results['onsets-and-frames'].notes : [];
-  const rows = compareResults(a, b).map((r) => ({ ...r, startSec: r.startSec.toFixed(2) }));
-  fillTable(document.querySelector('#compare tbody'), rows, ['startSec', 'a', 'b']);
-  drawPianoRoll($('roll'), Object.entries(ENGINES)
-    .filter(([id]) => results[id])
-    .map(([id, e]) => ({ label: e.label, color: e.color, notes: results[id].notes })));
+  $('result-text').textContent = `${engine.label} の結果：${result.notes.length} 音（録音の長さ ${result.durationSec.toFixed(1)} 秒。カウントインの分は除いています）`;
+  drawPianoRoll($('roll'), [{ label: engine.label, color: engine.color, notes: result.notes }]);
 }
 
 // ---- 起動時：前の録音と結果を読み出す ----
@@ -153,10 +236,10 @@ async function showResults() {
   try {
     const blob = await storage.load(KEY_RECORDING);
     if (blob) {
-      setRecording(blob);
+      setRecording(blob, (await storage.load(KEY_COUNT_IN)) || 0);
       setStatus($('rec-status'), '前の録音を読み込みました。新しく録音するか、そのまま採譜できます。');
     }
-    await showResults();
+    await showResult();
     await updateSendSection();
   } catch (e) {
     console.error(e);
@@ -164,26 +247,18 @@ async function showResults() {
   }
 })();
 
-// ---- 4. 楽譜アプリに送る ----
+// ---- 5. 楽譜アプリに送る ----
 const returnOrigin = params.get('returnOrigin');
 const canSend = () => Boolean(window.opener) && isAllowedReturnOrigin(returnOrigin);
 
-/** いま選んでいるエンジンの結果から RecordingResult を作る。結果が無ければ null。 */
-async function currentResult() {
-  const saved = await storage.load(resultKey(engineId));
-  if (!saved) return null;
-  return buildRecordingResult({ engine: engineId, notes: saved.notes, durationSec: saved.durationSec || 0, params });
-}
-
 async function updateSendSection() {
   const has = Boolean(await storage.load(resultKey(engineId)));
-  $('send-engine').textContent = ENGINES[engineId].label;
   $('btn-send').disabled = !has || !canSend();
   $('btn-save-json').disabled = !has;
   if (!canSend()) {
     setStatus($('send-status'), '楽譜アプリの「録音して入力」から開いたときだけ送れます。いまは「JSON ファイルに保存」を使ってください。');
   } else if (!has) {
-    setStatus($('send-status'), `${ENGINES[engineId].label} で採譜すると送れます。`);
+    setStatus($('send-status'), '採譜すると送れます。');
   } else {
     setStatus($('send-status'), '');
   }
@@ -210,17 +285,19 @@ $('btn-save-json').addEventListener('click', async () => {
   a.download = resultFileName(new Date());
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-  setStatus($('send-status'), `保存しました（${a.download}）。楽譜アプリの「JSON ファイルを読み込む」で選んでください。`);
+  setStatus($('send-status'), `保存しました（${a.download}）。楽譜アプリの「録音結果のファイルを読み込む」で選んでください。`);
 });
 
-// 動作確認用（開発者向け）：マイクを使わずに AudioBuffer を採譜にかける
+// 動作確認用（開発者向け）：マイクを使わずに AudioBuffer を採譜にかける（カウントインなし）
 window.__pianoRecorderDebug = {
-  async useAudioBuffer(buffer) {
+  async useAudioBuffer(buffer, countIn = 0) {
     const wav = encodeWav(buffer);
-    setRecording(wav);
+    setRecording(wav, countIn);
     await storage.save(KEY_RECORDING, wav);
+    await storage.save(KEY_COUNT_IN, countIn);
   },
   runTranscription,
+  showBeat,
 };
 
 /** AudioBuffer を WAV の Blob にする（動作確認用）。 */

@@ -1,0 +1,251 @@
+<script>
+/*
+ * 録音結果（RecordingResult）を楽譜（ScoreData の小節）に変える純粋関数（画面に依存しない）。
+ * ScoreLib（lib_score）と InputLib（lib_input）を使う。どの関数も元のデータを変えない。
+ * 流れ: 誤検出を捨てる → 上段・下段に分ける → 和音にまとめる → 拍の目にそろえる → 小節に詰める（またぐ音はタイ）
+ * GAS の画面では Index.html で include('lib_import') として読み込む（lib_input の後）。
+ * テスト（Node.js）では script 要素の中身を取り出し、vm で実行して ImportLib を取り出す。
+ * ※ GAS は script 要素の外の文字を HTML として扱い、比較の記号を書き換えてしまうので、必ず script 要素で囲む。
+ */
+var ImportLib = (function () {
+  var STEPS = 'CDEFGAB';
+  var NAT = [0, 2, 4, 5, 7, 9, 11];
+  var SHARP_NAMES = [['C', 0], ['C', 1], ['D', 0], ['D', 1], ['E', 0], ['F', 0], ['F', 1], ['G', 0], ['G', 1], ['A', 0], ['A', 1], ['B', 0]];
+  var FLAT_NAMES = [['C', 0], ['D', -1], ['D', 0], ['E', -1], ['E', 0], ['F', 0], ['G', -1], ['G', 0], ['A', -1], ['A', 0], ['B', -1], ['B', 0]];
+  // 使える長さ（16分音符 = 1）。長い順
+  var LENGTHS = [
+    [16, 'w', 0], [12, 'h', 1], [8, 'h', 0], [6, 'q', 1], [4, 'q', 0], [3, '8', 1], [2, '8', 0], [1, '16', 0]
+  ];
+
+  /** 取り込みの設定の初期値（SPEC §4.6）。 */
+  var DEFAULTS = { grid: 2, chordMs: 60, splitMidi: 60, minDurMs: 60, minVelocity: 0.3 };
+
+  function clone(o) { return JSON.parse(JSON.stringify(o)); }
+  function mod(a, n) { return ((a % n) + n) % n; }
+
+  function withDefaults(opts) {
+    var o = {};
+    Object.keys(DEFAULTS).forEach(function (k) {
+      o[k] = opts && opts[k] != null && isFinite(opts[k]) ? Number(opts[k]) : DEFAULTS[k];
+    });
+    return o;
+  }
+
+  /**
+   * 誤検出として、短すぎる音・弱すぎる音を捨てる。
+   * @return {{kept:Array, short:number, weak:number}}
+   */
+  function filterNotes(notes, opts) {
+    var o = withDefaults(opts);
+    var kept = [];
+    var short = 0;
+    var weak = 0;
+    notes.forEach(function (n) {
+      if ((n.endSec - n.startSec) * 1000 < o.minDurMs) { short++; return; }
+      if (n.velocity != null && n.velocity < o.minVelocity) { weak++; return; }
+      kept.push(n);
+    });
+    return { kept: kept, short: short, weak: weak };
+  }
+
+  /** 分割点（MIDI 番号）以上を上段、未満を下段に分ける。 */
+  function splitStaves(notes, splitMidi) {
+    var out = { upper: [], lower: [] };
+    notes.forEach(function (n) { out[n.midi >= splitMidi ? 'upper' : 'lower'].push(n); });
+    return out;
+  }
+
+  /**
+   * 始まりの差が chordMs 以内の音を1つにまとめる（和音）。
+   * @return {Array<{startSec:number, endSec:number, midis:number[]}>}
+   */
+  function groupChords(notes, chordMs) {
+    var sorted = notes.slice().sort(function (a, b) { return a.startSec - b.startSec || a.midi - b.midi; });
+    var groups = [];
+    sorted.forEach(function (n) {
+      var g = groups[groups.length - 1];
+      if (g && (n.startSec - g.startSec) * 1000 <= chordMs) {
+        if (g.midis.indexOf(n.midi) < 0) g.midis.push(n.midi);
+        g.endSec = Math.max(g.endSec, n.endSec);
+        return;
+      }
+      groups.push({ startSec: n.startSec, endSec: n.endSec, midis: [n.midi] });
+    });
+    groups.forEach(function (g) { g.midis.sort(function (a, b) { return a - b; }); });
+    return groups;
+  }
+
+  /**
+   * 始まりと終わりを拍の目（grid 個の16分音符ごと）に丸める。1つの段は1声部なので、次の音と重なる分は切る。
+   * 同じ目に始まる音は和音にする。
+   * @param {number} secPerUnit 16分音符1つの秒数
+   * @return {Array<{start:number, length:number, midis:number[]}>} 位置と長さは16分音符の数
+   */
+  function quantize(groups, secPerUnit, grid) {
+    var snapped = [];
+    groups.forEach(function (g) {
+      var start = Math.max(0, Math.round(g.startSec / secPerUnit / grid) * grid);
+      var end = Math.round(g.endSec / secPerUnit / grid) * grid;
+      if (end <= start) end = start + grid;
+      var last = snapped[snapped.length - 1];
+      if (last && last.start === start) {
+        g.midis.forEach(function (m) { if (last.midis.indexOf(m) < 0) last.midis.push(m); });
+        last.midis.sort(function (a, b) { return a - b; });
+        last.end = Math.max(last.end, end);
+        return;
+      }
+      snapped.push({ start: start, end: end, midis: g.midis.slice() });
+    });
+    snapped.sort(function (a, b) { return a.start - b.start; });
+    return snapped.map(function (s, i) {
+      var next = snapped[i + 1];
+      var end = next && next.start < s.end ? next.start : s.end;
+      return { start: s.start, length: end - s.start, midis: s.midis };
+    });
+  }
+
+  /** 長さを、使える音価の組に分ける（長い順）。 */
+  function splitLength(units) {
+    var out = [];
+    var rest = units;
+    for (var i = 0; i < LENGTHS.length && rest > 0; i++) {
+      while (rest >= LENGTHS[i][0]) {
+        out.push({ duration: LENGTHS[i][1], dots: LENGTHS[i][2] });
+        rest -= LENGTHS[i][0];
+      }
+    }
+    return out;
+  }
+
+  /** MIDI 番号を音名にする。調号の音はその名前、それ以外は♯系の調なら♯、♭系なら♭。 */
+  function spellMidi(midi, fifths) {
+    var pc = mod(midi, 12);
+    var name = null;
+    for (var i = 0; i < 7 && !name; i++) {
+      var step = STEPS.charAt(i);
+      var alter = ScoreLib.keyAlter(fifths, step);
+      if (mod(NAT[i] + alter, 12) === pc) name = [step, alter];
+    }
+    if (!name) name = (fifths < 0 ? FLAT_NAMES : SHARP_NAMES)[pc];
+    var octave = Math.floor((midi - name[1] - NAT[STEPS.indexOf(name[0])]) / 12) - 1;
+    return { step: name[0], alter: name[1], octave: octave, accidental: null };
+  }
+
+  /**
+   * 段ごとの音（そろえた後）を小節に詰める。間は休符、小節をまたぐ音はタイでつなぐ。
+   * @return {Array<{upper:Array, lower:Array, chords:Array}>}
+   */
+  function fillMeasures(staves, cap, fifths) {
+    var total = 0;
+    ['upper', 'lower'].forEach(function (staff) {
+      staves[staff].forEach(function (e) { total = Math.max(total, e.start + e.length); });
+    });
+    var count = Math.max(1, Math.ceil(total / cap));
+    var measures = [];
+    for (var i = 0; i < count; i++) measures.push({ upper: [], lower: [], chords: [] });
+    var seq = 0;
+
+    function put(staff, start, length, midis) {
+      var pieces = [];
+      while (length > 0) {
+        var m = Math.floor(start / cap);
+        var take = Math.min(length, cap - (start - m * cap));
+        splitLength(take).forEach(function (d) { pieces.push({ measure: m, d: d }); });
+        start += take;
+        length -= take;
+      }
+      pieces.forEach(function (p, i) {
+        var ev = { id: 'imp' + (++seq), type: midis ? 'note' : 'rest', duration: p.d.duration, dots: p.d.dots };
+        if (midis) {
+          ev.pitches = midis.map(function (n) { return spellMidi(n, fifths); });
+          ev.tieToNext = i < pieces.length - 1;
+        }
+        measures[p.measure][staff].push(ev);
+      });
+    }
+
+    ['upper', 'lower'].forEach(function (staff) {
+      var pos = 0;
+      staves[staff].forEach(function (e) {
+        if (e.start > pos) put(staff, pos, e.start - pos, null);
+        put(staff, e.start, e.length, e.midis);
+        pos = e.start + e.length;
+      });
+    });
+    return measures;
+  }
+
+  /**
+   * 録音結果を、取り込む小節の列にする。
+   * @param {object} result RecordingResult（テンポは result.settings.tempo を使う）
+   * @param {object} opts { grid: 2（8分）|1（16分）, chordMs, splitMidi, minDurMs, minVelocity }
+   * @param {object} settings 楽譜の設定（拍子と調号を使う）
+   * @return {{measures:Array, stats:{received:number, kept:number, short:number, weak:number}}}
+   */
+  function convertRecording(result, opts, settings) {
+    var o = withDefaults(opts);
+    var f = filterNotes(result.notes || [], o);
+    var secPerUnit = 60 / result.settings.tempo / 4;
+    var parts = splitStaves(f.kept, o.splitMidi);
+    var staves = {
+      upper: quantize(groupChords(parts.upper, o.chordMs), secPerUnit, o.grid),
+      lower: quantize(groupChords(parts.lower, o.chordMs), secPerUnit, o.grid)
+    };
+    var measures = fillMeasures(staves, ScoreLib.measureUnits(settings), settings.keyFifths);
+    return {
+      measures: measures,
+      stats: { received: (result.notes || []).length, kept: f.kept.length, short: f.short, weak: f.weak }
+    };
+  }
+
+  function isEmptyMeasure(m) {
+    return !m.upper.length && !m.lower.length && !(m.chords && m.chords.length);
+  }
+
+  /**
+   * 楽譜の at 小節目（0 から）から小節を入れる。そこから先の空の小節は上書きし、足りない分は差し込む
+   * （音のある小節は後ろへずれる）。音符の id は楽譜の中で重ならないように付け直す。
+   * @return {{ok:boolean, score:object, at:number, count:number}}
+   */
+  function insertMeasures(score, at, measures) {
+    var next = clone(score);
+    var add = clone(measures);
+    var max = 0;
+    next.measures.forEach(function (m) {
+      ['upper', 'lower'].forEach(function (staff) {
+        m[staff].forEach(function (ev) {
+          var n = /^e(\d+)$/.exec(ev.id);
+          if (n) max = Math.max(max, Number(n[1]));
+        });
+      });
+    });
+    add.forEach(function (m) {
+      ['upper', 'lower'].forEach(function (staff) {
+        m[staff].forEach(function (ev) { ev.id = 'e' + (++max); });
+      });
+      if (!m.chords) m.chords = [];
+    });
+    var pos = Math.max(0, Math.min(at, next.measures.length));
+    var empty = 0;
+    while (pos + empty < next.measures.length && empty < add.length && isEmptyMeasure(next.measures[pos + empty])) empty++;
+    var args = [pos, empty].concat(add);
+    Array.prototype.splice.apply(next.measures, args);
+    if (!isEmptyMeasure(next.measures[next.measures.length - 1])) next.measures.push({ upper: [], lower: [], chords: [] });
+    InputLib.normalizeAccidentals(next);
+    return { ok: true, score: next, at: pos, count: add.length };
+  }
+
+  return {
+    DEFAULTS: DEFAULTS,
+    filterNotes: filterNotes,
+    splitStaves: splitStaves,
+    groupChords: groupChords,
+    quantize: quantize,
+    splitLength: splitLength,
+    spellMidi: spellMidi,
+    fillMeasures: fillMeasures,
+    convertRecording: convertRecording,
+    insertMeasures: insertMeasures
+  };
+})();
+</script>

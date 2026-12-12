@@ -3,76 +3,68 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>録音して採譜（試作）｜楽譜作成アプリ</title>
+  <title>録音して採譜｜楽譜作成アプリ</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <h1>録音して採譜（試作）</h1>
-  <p class="note">ピアノを弾いて録音し、2つの採譜エンジンの結果を見比べるページです。録音した音はこのパソコンの中だけで処理し、外には送りません。</p>
+  <h1>録音して採譜</h1>
+  <p class="note">ピアノを弾いて録音し、音符にして楽譜アプリに送るページです。録音した音はこのパソコンの中だけで処理し、外には送りません。</p>
+  <p class="settings" id="settings-text"></p>
 
   <section>
-    <h2>1. 録音する</h2>
+    <h2>1. マイクの準備</h2>
     <div class="row">
-      <button id="btn-start">● 録音開始</button>
-      <button id="btn-stop" disabled>■ 停止</button>
-      <span id="rec-time" class="mono">0.0 秒</span>
+      <button id="btn-mic">🎤 マイクを使う</button>
+      <label id="mic-select-label" hidden>マイク：<select id="mic-select"></select></label>
     </div>
     <div class="meter"><div id="meter-bar"></div></div>
+    <p class="note">ピアノを軽く弾いて、緑のメーターが動くか確かめてください。</p>
+    <p id="mic-status" class="status"></p>
+  </section>
+
+  <section>
+    <h2>2. 録音する</h2>
     <div class="row">
-      <audio id="player" controls></audio>
+      <button id="btn-start" disabled>● 録音開始</button>
+      <button id="btn-stop" disabled>■ 停止</button>
+      <span id="rec-time" class="mono">0.0 秒</span>
+      <label class="small"><input type="checkbox" id="click-sound"> クリック音を鳴らす（音がマイクに入ります）</label>
+    </div>
+    <div class="metronome" id="metronome">
+      <div class="beat-light" id="beat-light"></div>
+      <div class="beat-text" id="beat-text">録音開始を押すと、1小節分カウントしてから録音が始まります</div>
     </div>
     <p id="rec-status" class="status"></p>
   </section>
 
   <section>
-    <h2>2. 採譜する</h2>
+    <h2>3. 採譜する</h2>
     <div class="row">
       <label>採譜エンジン：
         <select id="engine">
-          <option value="onsets-and-frames">Onsets and Frames（Google Magenta）（標準）</option>
-          <option value="basic-pitch">Basic Pitch（Spotify）</option>
+          <option value="onsets-and-frames">Onsets and Frames（標準）</option>
+          <option value="basic-pitch">Basic Pitch</option>
         </select>
       </label>
       <button id="btn-transcribe" disabled>採譜する</button>
     </div>
-    <p class="note">エンジンを切り替えるとページを読み込み直します（2つのエンジンは同時に読み込めないため）。録音は残ります。</p>
+    <p class="note">エンジンを切り替えるとページを読み込み直します（録音は残ります）。</p>
     <progress id="progress" max="100" value="0" hidden></progress>
     <p id="tr-status" class="status"></p>
   </section>
 
   <section>
-    <h2>3. 結果を見比べる</h2>
-    <div class="legend">
-      <span><i style="background:#1f77b4"></i>Basic Pitch</span>
-      <span><i style="background:#d62728"></i>Onsets and Frames</span>
-    </div>
+    <h2>4. 結果を確かめる</h2>
+    <p id="result-text" class="note">採譜すると、ここに音の並び（ピアノロール）が出ます。</p>
     <canvas id="roll"></canvas>
-    <h3>ほぼ同時に鳴った音ごとの比較</h3>
-    <table id="compare">
-      <thead><tr><th>開始（秒）</th><th>Basic Pitch</th><th>Onsets and Frames</th></tr></thead>
-      <tbody></tbody>
-    </table>
-    <div class="cols">
-      <div>
-        <h3>Basic Pitch の結果 <span id="count-basic-pitch"></span></h3>
-        <table id="table-basic-pitch">
-          <thead><tr><th>開始秒</th><th>終了秒</th><th>音名</th><th>強さ</th></tr></thead>
-          <tbody></tbody>
-        </table>
-      </div>
-      <div>
-        <h3>Onsets and Frames の結果 <span id="count-onsets-and-frames"></span></h3>
-        <table id="table-onsets-and-frames">
-          <thead><tr><th>開始秒</th><th>終了秒</th><th>音名</th><th>強さ</th></tr></thead>
-          <tbody></tbody>
-        </table>
-      </div>
+    <div class="row">
+      <span class="small">録音を聞く：</span>
+      <audio id="player" controls></audio>
     </div>
   </section>
 
   <section>
-    <h2>4. 楽譜アプリに送る</h2>
-    <p class="note">いま選んでいるエンジン（<span id="send-engine"></span>）の結果を送ります。</p>
+    <h2>5. 楽譜アプリに送る</h2>
     <div class="row">
       <button id="btn-send" disabled>この結果を楽譜アプリに送る</button>
       <button id="btn-save-json" disabled>JSON ファイルに保存</button>

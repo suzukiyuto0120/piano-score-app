@@ -1,51 +1,134 @@
 <script>
   /*
-   * 画面の動き（クライアント側）。
+   * 録音して入力（ステップ8）。
    * 録音ページは GitHub Pages にある（GAS の画面ではマイクが使えないため）。
-   * 録音ページを新しいタブで開き、window.opener.postMessage で結果を受け取る。
+   * 録音ページを楽譜のテンポ・拍子つきで新しいタブで開き、window.opener.postMessage で結果を受け取る。
+   * 受け取った結果は ImportLib で小節に変え、確認の欄（調整・プレビュー）を見てから楽譜に挿入する。
    */
   (function () {
+    var E = window.PianoEditor;
     var recorderOrigin = null; // 録音ページのオリジン（RECORDER_URL から決める）
+    var received = null;       // 受け取った RecordingResult
 
     function $(id) { return document.getElementById(id); }
 
-    function setStatus(text, isError) {
-      $('status').textContent = text;
-      $('status').className = 'status' + (isError ? ' error' : '');
-    }
-
-    // 録音結果を確かめる関数（lib_recording）が読み込めていないときは、黙って失敗しないように知らせて止める
-    if (typeof RecordingLib === 'undefined') {
-      setStatus('画面の読み込みに失敗しました。ページを読み込み直してください。', true);
+    if (!E || typeof RecordingLib === 'undefined' || typeof ImportLib === 'undefined') {
+      if (E) E.setStatus('画面の読み込みに失敗しました。ページを読み込み直してください。', true);
       $('btn-record').disabled = true;
       $('file-input').disabled = true;
       return;
     }
 
-    /** 受け取った結果を確かめて表に出す。 */
+    var ENGINE_NAMES = { 'onsets-and-frames': 'Onsets and Frames', 'basic-pitch': 'Basic Pitch', pitchy: 'pitchy' };
+
+    // ---- 確認の欄 ----
+
+    function fillSplitOptions() {
+      var sel = $('imp-split');
+      for (var midi = 48; midi <= 72; midi++) {
+        var o = document.createElement('option');
+        o.value = String(midi);
+        o.textContent = RecordingLib.midiToNoteName(midi) + (midi === 60 ? '（真ん中のド）' : '');
+        sel.appendChild(o);
+      }
+      sel.value = '60';
+    }
+
+    function options() {
+      return {
+        grid: Number($('imp-grid').value),
+        chordMs: Number($('imp-chord').value),
+        splitMidi: Number($('imp-split').value),
+        minDurMs: Number($('imp-mindur').value),
+        minVelocity: Number($('imp-minvel').value)
+      };
+    }
+
+    function convert() {
+      return ImportLib.convertRecording(received, options(), E.getScore().settings);
+    }
+
+    /** 調整に合わせて、数えとプレビューを作り直す。 */
+    function refresh() {
+      if (!received) return;
+      var c = convert();
+      var st = c.stats;
+      $('import-summary').textContent = st.received + ' 音を受け取りました（' + (ENGINE_NAMES[received.engine] || received.engine) +
+        '、' + received.durationSec.toFixed(1) + ' 秒、録音のテンポ ♩=' + received.settings.tempo + '）。' +
+        '楽譜に入れるのは ' + st.kept + ' 音・' + c.measures.length + ' 小節です。' +
+        (st.short || st.weak ? '捨てた音：短すぎる ' + st.short + '・弱すぎる ' + st.weak + '。' : '');
+      var preview = JSON.parse(JSON.stringify(E.getScore()));
+      preview.title = '';
+      preview.measures = c.measures;
+      try {
+        ABCJS.renderAbc('import-preview', ScoreLib.scoreToAbc(preview), { staffwidth: 900, responsive: 'resize' });
+      } catch (e) {
+        $('import-preview').textContent = 'プレビューを表示できませんでした。';
+      }
+      $('imp-insert').disabled = st.kept === 0;
+    }
+
+    function fillAtOptions() {
+      var score = E.getScore();
+      var sel = $('imp-at');
+      sel.innerHTML = '';
+      for (var i = 0; i <= score.measures.length; i++) {
+        var o = document.createElement('option');
+        o.value = String(i);
+        o.textContent = i < score.measures.length ? (i + 1) + '小節目から' : '最後に足す';
+        sel.appendChild(o);
+      }
+      sel.value = String(Math.min(E.getLastMeasure(), score.measures.length));
+    }
+
+    /** 受け取った結果を確かめて、確認の欄を開く。 */
     function showResult(data, via) {
       var v = RecordingLib.validateRecordingResult(data);
       if (!v.ok) {
-        setStatus('録音結果を読み取れませんでした: ' + v.reason, true);
+        E.setStatus('録音結果を読み取れませんでした: ' + v.reason, true);
         return;
       }
-      var tbody = $('result-rows');
-      tbody.innerHTML = '';
-      RecordingLib.toRows(data).forEach(function (r) {
-        var tr = document.createElement('tr');
-        [r.startSec, r.endSec, r.name, r.velocity].forEach(function (text) {
-          var td = document.createElement('td');
-          td.textContent = text;
-          tr.appendChild(td);
-        });
-        tbody.appendChild(tr);
-      });
-      $('result-summary').textContent =
-        data.notes.length + ' 音（エンジン: ' + data.engine + '、録音の長さ: ' + data.durationSec.toFixed(1) +
-        ' 秒、テンポ ' + data.settings.tempo + '、' + data.settings.beats + '/' + data.settings.beatType + ' 拍子）';
-      $('result').hidden = false;
-      setStatus('録音結果を受け取りました（' + via + '）。');
+      received = data;
+      if (data.settings.tempo !== E.getScore().settings.tempo) {
+        E.setStatus('録音したときのテンポ（♩=' + data.settings.tempo + '）が楽譜のテンポと違います。録音のテンポで音の長さをそろえます。');
+      } else {
+        E.setStatus('録音結果を受け取りました（' + via + '）。確認の欄で見てから「挿入」を押してください。');
+      }
+      fillAtOptions();
+      $('import-panel').hidden = false;
+      refresh();
+      $('import-panel').scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
+
+    function closePanel() {
+      $('import-panel').hidden = true;
+      $('import-preview').innerHTML = '';
+      received = null;
+    }
+
+    $('imp-insert').addEventListener('click', function () {
+      if (!received) return;
+      var c = convert();
+      var at = Number($('imp-at').value);
+      var r = ImportLib.insertMeasures(E.getScore(), at, c.measures);
+      if (E.replaceScore(r, c.stats.kept + ' 音（' + r.count + ' 小節）を ' + (r.at + 1) + ' 小節目から入れました。' +
+        '音符をクリックして手直しできます。（元に戻すで戻せます）')) {
+        closePanel();
+      }
+    });
+    $('imp-cancel').addEventListener('click', function () {
+      closePanel();
+      E.setStatus('録音結果の取り込みをやめました。');
+    });
+    $('imp-retry').addEventListener('click', function () {
+      closePanel();
+      openRecorder();
+    });
+    ['imp-grid', 'imp-chord', 'imp-split', 'imp-mindur', 'imp-minvel'].forEach(function (id) {
+      $(id).addEventListener('change', refresh);
+    });
+
+    // ---- 録音ページを開く・受け取る ----
 
     // 録音ページからのメッセージ：オリジンと type が一致するものだけ受け取る
     window.addEventListener('message', function (event) {
@@ -54,33 +137,35 @@
       showResult(event.data, '録音ページから');
     });
 
-    // 「録音して入力」
-    $('btn-record').addEventListener('click', function () {
+    function openRecorder() {
       // ポップアップがブロックされないよう、クリックしてすぐ空のタブを開いておき、URL が分かってから移動する
       var win = window.open('', '_blank');
       if (!win) {
-        setStatus('新しいタブを開けませんでした。ブラウザのポップアップのブロックを解除してください。', true);
+        E.setStatus('新しいタブを開けませんでした。ブラウザのポップアップのブロックを解除してください。', true);
         return;
       }
       win.document.title = '録音ページを開いています…';
-      setStatus('録音ページを開いています…');
+      E.setStatus('録音ページを開いています…');
+      var s = E.getScore().settings;
       google.script.run
         .withSuccessHandler(function (url) {
           var u = new URL(url);
           recorderOrigin = u.origin;
-          u.searchParams.set('tempo', '100');
-          u.searchParams.set('beats', '4');
-          u.searchParams.set('beatType', '4');
+          u.searchParams.set('tempo', String(s.tempo));
+          u.searchParams.set('beats', String(s.beats));
+          u.searchParams.set('beatType', String(s.beatType));
           u.searchParams.set('returnOrigin', window.location.origin);
           win.location.href = u.toString();
-          setStatus('録音ページを開きました。録音・採譜して「この結果を楽譜アプリに送る」を押してください。');
+          E.setStatus('録音ページを開きました（テンポ ♩=' + s.tempo + '・' + s.beats + '/' + s.beatType + ' 拍子）。録音・採譜して「この結果を楽譜アプリに送る」を押してください。');
         })
         .withFailureHandler(function (err) {
           win.close();
-          setStatus('録音ページを開けませんでした: ' + (err && err.message ? err.message : err), true);
+          E.setStatus('録音ページを開けませんでした: ' + (err && err.message ? err.message : err), true);
         })
         .getRecorderUrl();
-    });
+    }
+
+    $('btn-record').addEventListener('click', openRecorder);
 
     // 予備：JSON ファイルを読み込む
     $('file-input').addEventListener('change', function (e) {
@@ -92,14 +177,16 @@
         try {
           data = JSON.parse(reader.result);
         } catch (err) {
-          setStatus('JSON ファイルとして読めませんでした。録音ページで保存したファイルを選んでください。', true);
+          E.setStatus('JSON ファイルとして読めませんでした。録音ページで保存したファイルを選んでください。', true);
           return;
         }
         showResult(data, 'ファイルから');
       };
-      reader.onerror = function () { setStatus('ファイルを読めませんでした。', true); };
+      reader.onerror = function () { E.setStatus('ファイルを読めませんでした。', true); };
       reader.readAsText(file);
       e.target.value = '';
     });
+
+    fillSplitOptions();
   })();
 </script>

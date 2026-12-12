@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readGasHtml, loadGasLib } from './helpers/gas.mjs';
-import { buildRecordingResult, isAllowedReturnOrigin, resultFileName, RESULT_TYPE } from '../recorder/lib/result.js';
+import { buildRecordingResult, isAllowedReturnOrigin, resultFileName, RESULT_TYPE, applyCountIn, beatSec, readSettings } from '../recorder/lib/result.js';
 
 // GAS 用のファイルを Node で実行して RecordingLib を取り出す
 const html = readGasHtml('lib_recording');
@@ -79,4 +79,23 @@ test('GAS に埋め込むファイルは script 要素1つで全体を囲んで�
   assert.match(html, /\n<\/script>\n$/);
   assert.equal(html.match(/<script/gi).length, 1);
   assert.doesNotMatch(code, /<\/script/i);
+});
+
+test('カウントインの分を引く（カウントイン中の音は捨て、直前 0.1 秒は 0 秒に）', () => {
+  const notes = [
+    { midi: 60, startSec: 1.0, endSec: 1.5, velocity: 0.8 },  // カウントイン中 → 捨てる
+    { midi: 62, startSec: 2.35, endSec: 2.9, velocity: 0.8 }, // 直前 0.05 秒 → 0 秒
+    { midi: 64, startSec: 3.0, endSec: 3.4, velocity: 0.8 },
+  ];
+  const out = applyCountIn(notes, 2.4);
+  assert.deepEqual(out.map((n) => [n.midi, n.startSec, n.endSec]), [[62, 0, 0.5], [64, 0.6, 1]]);
+  assert.equal(notes[1].startSec, 2.35); // 元は変えない
+});
+
+test('1拍の秒数とカウントイン付きの結果', () => {
+  assert.equal(beatSec({ tempo: 120, beats: 4, beatType: 4 }), 0.5);
+  assert.equal(beatSec({ tempo: 120, beats: 6, beatType: 8 }), 0.25);
+  assert.deepEqual(readSettings(new URLSearchParams('tempo=90&beats=3&beatType=4')), { tempo: 90, beats: 3, beatType: 4 });
+  const r = buildRecordingResult({ engine: 'onsets-and-frames', notes: [], durationSec: 3.5, params: new URLSearchParams('tempo=90&beats=3'), countInBeats: 3 });
+  assert.deepEqual(r.settings, { tempo: 90, beats: 3, beatType: 4, countInBeats: 3 });
 });
