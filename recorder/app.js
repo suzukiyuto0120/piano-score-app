@@ -194,7 +194,7 @@ $('btn-send').addEventListener('click', async () => {
   if (!result || !canSend()) return;
   try {
     window.opener.postMessage(result, returnOrigin);
-    setStatus($('send-status'), `楽譜アプリに送りました（${result.notes.length} 音）。このタブを閉じて、楽譜アプリのタブに戻ってください。`);
+    setStatus($('send-status'), `楽譜アプリに送りました（${result.notes.length} 音）。このタブを閉じると、左隣の「楽譜作成アプリ」のタブに戻ります。`);
   } catch (e) {
     console.error(e);
     setStatus($('send-status'), '送れませんでした。「JSON ファイルに保存」して、楽譜アプリで読み込んでください。', true);
