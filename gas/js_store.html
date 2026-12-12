@@ -19,6 +19,7 @@
     var busy = false;        // 保存中
     var trashTarget = null;  // 削除の確認中の楽譜
     var afterSave = null;    // 保存できたら続けてすること（一覧へ戻る など）
+    var afterSaveFail = null; // 保存できなかったときにすること
 
     function listStatus(text, isError) {
       $('list-status').textContent = text;
@@ -44,7 +45,7 @@
 
     function showList() {
       stopPlayback();
-      ['save-as-box', 'conflict-box', 'leave-box'].forEach(function (id) { $(id).hidden = true; });
+      ['save-as-box', 'conflict-box', 'leave-box', 'print-box'].forEach(function (id) { $(id).hidden = true; });
       $('editor').hidden = true;
       $('list-view').hidden = false;
       loadList();
@@ -211,10 +212,12 @@
           E.setStatus('「' + data.title + '」を保存しました。');
           var next = afterSave;
           afterSave = null;
+          afterSaveFail = null;
           if (next) next();
           return;
         }
         afterSave = null;
+        if (afterSaveFail) { afterSaveFail(); afterSaveFail = null; }
         updateState();
         if (r.conflict) {
           $('conflict-text').textContent = (r.updatedBy ? r.updatedBy + 'さん' : 'ほかの人') + 'が' +
@@ -265,6 +268,46 @@
         save(false, false);
       }
     });
+
+    // ---- 印刷用表示（新しいタブ。保存した楽譜を読み込んで描く） ----
+
+    /** 先に開いておいた空のタブ win を、印刷用表示の URL に移す。 */
+    function goPrint(win) {
+      win.document.title = '印刷用表示を開いています…';
+      google.script.run
+        .withSuccessHandler(function (url) {
+          win.location.href = url + '?view=print&id=' + encodeURIComponent(current.id);
+          E.setStatus('印刷用表示を新しいタブで開きました。');
+        })
+        .withFailureHandler(function () {
+          win.close();
+          E.setStatus('印刷用表示を開けませんでした。少し待ってからもう一度押してください。', true);
+        })
+        .getAppUrl();
+    }
+
+    /** ポップアップとして止められないよう、押してすぐ空のタブを開く。 */
+    function openBlank() {
+      var win = window.open('', '_blank');
+      if (!win) E.setStatus('新しいタブを開けませんでした。ブラウザのポップアップのブロックを解除してください。', true);
+      return win;
+    }
+
+    $('btn-print-view').addEventListener('click', function () {
+      if (busy) return;
+      if (!current.id || isDirty()) { $('print-box').hidden = false; return; }
+      var win = openBlank();
+      if (win) goPrint(win);
+    });
+    $('print-save').addEventListener('click', function () {
+      $('print-box').hidden = true;
+      var win = openBlank();
+      if (!win) return;
+      afterSave = function () { goPrint(win); };
+      afterSaveFail = function () { win.close(); };
+      save(false, false);
+    });
+    $('print-cancel').addEventListener('click', function () { $('print-box').hidden = true; });
 
     // ---- 一覧へ戻る・閉じる ----
 

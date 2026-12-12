@@ -32,6 +32,7 @@
         <button type="button" class="pal-btn" id="btn-back">← 一覧へ戻る</button>
         <button type="button" class="pal-btn primary" id="btn-save">保存</button>
         <button type="button" class="pal-btn" id="btn-save-as">別名で保存</button>
+        <button type="button" class="pal-btn" id="btn-print-view">🖨 印刷用表示</button>
         <span id="save-state" class="save-state"></span>
       </div>
       <div class="confirm-box" id="save-as-box" hidden>
@@ -44,6 +45,11 @@
         <button type="button" class="pal-btn" id="conflict-save-as">別名で保存</button>
         <button type="button" class="pal-btn danger" id="conflict-overwrite">上書き</button>
         <button type="button" class="pal-btn" id="conflict-cancel">キャンセル</button>
+      </div>
+      <div class="confirm-box" id="print-box" hidden>
+        <span>印刷用表示には、保存した楽譜を使います。</span>
+        <button type="button" class="pal-btn primary" id="print-save">保存して開く</button>
+        <button type="button" class="pal-btn" id="print-cancel">キャンセル</button>
       </div>
       <div class="confirm-box warn" id="leave-box" hidden>
         <span>保存していない変更があります。</span>

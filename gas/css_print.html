@@ -1,0 +1,29 @@
+<style>
+  /* 印刷専用画面。A4 縦・余白 15mm。段（大譜表1行分）の途中で改ページしない。 */
+  @page { size: A4 portrait; margin: 15mm; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "Hiragino Sans", "Yu Gothic", "Meiryo", sans-serif; color: #000; background: #e8eaed; }
+  .toolbar { max-width: 210mm; margin: 0 auto; padding: .8rem 1rem; }
+  .toolbar button { font-size: 1.15rem; padding: .5rem 1.4rem; border-radius: 8px; border: 1px solid #1a73e8; background: #1a73e8; color: #fff; cursor: pointer; }
+  .toolbar button:disabled { background: #9bbcf0; border-color: #9bbcf0; cursor: default; }
+  .howto { margin-top: .6rem; font-size: .95rem; line-height: 1.6; color: #333; }
+  .status { min-height: 1.4em; margin: .5rem 0 0; }
+  .status.error { color: #c00; font-weight: bold; }
+
+  /* 画面では A4 の紙のように見せる（幅 210mm − 余白 15mm×2 = 180mm） */
+  .sheet { width: 210mm; margin: 0 auto 2rem; padding: 15mm; background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.25); }
+  .sheet-head { position: relative; text-align: center; margin-bottom: 4mm; }
+  .sheet-head[hidden] { display: none; }
+  .sheet-head h1 { margin: 0; font-size: 20pt; font-weight: normal; padding: 0 30mm; }
+  .sheet-head .tempo { position: absolute; right: 0; top: 0; font-size: 12pt; }
+  /* abcjs は外側の箱を inline-block にする。inline-block の中ではページを分けられないので、普通の箱に戻す */
+  #sheet-score { display: block !important; overflow: visible !important; }
+  .system { display: block; overflow: visible !important; break-inside: avoid; page-break-inside: avoid; }
+  .system svg { display: block; width: 100%; height: auto; }
+
+  @media print {
+    body { background: #fff; }
+    .no-print { display: none !important; }
+    .sheet { width: auto; margin: 0; padding: 0; box-shadow: none; }
+  }
+</style>

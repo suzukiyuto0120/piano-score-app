@@ -1,0 +1,61 @@
+<script>
+  /*
+   * 印刷専用画面（?view=print&id=楽譜ID）。保存した楽譜を読み込み、段（大譜表1行分）ごとに別の SVG にして並べる。
+   * 段ごとに「途中で改ページしない」を付けるので、ページは段の切れ目で分かれる。
+   */
+  (function () {
+    function $(id) { return document.getElementById(id); }
+
+    function status(text, isError) {
+      $('print-status').textContent = text;
+      $('print-status').className = 'status' + (isError ? ' error' : '');
+    }
+
+    if (typeof ABCJS === 'undefined' || typeof ScoreLib === 'undefined' || typeof StoreLib === 'undefined') {
+      status('楽譜を表示する部品を読み込めませんでした。インターネットにつながっているか確かめて、ページを読み込み直してください。', true);
+      return;
+    }
+
+    /** 楽譜を描く。段ごとに .system の箱に入れる。 */
+    function draw(score) {
+      $('sheet-title').textContent = score.title;
+      $('sheet-tempo').textContent = '♩=' + score.settings.tempo;
+      $('sheet-head').hidden = false;
+      var holder = $('sheet-score');
+      holder.innerHTML = '';
+      ABCJS.renderAbc(holder, ScoreLib.scoreToPrintAbc(score), {
+        oneSvgPerLine: true,
+        staffwidth: 680,
+        paddingtop: 0,
+        paddingbottom: 0,
+        paddingleft: 0,
+        paddingright: 0,
+        responsive: 'resize'
+      });
+      // abcjs が段ごとに作った箱に、改ページしない印を付ける
+      Array.prototype.forEach.call(holder.children, function (el) { el.classList.add('system'); });
+      document.title = score.title;
+      $('btn-print').disabled = false;
+      status('');
+    }
+
+    $('btn-print').addEventListener('click', function () { window.print(); });
+
+    var id = document.body.getAttribute('data-score-id');
+    if (!id) {
+      status('印刷する楽譜が指定されていません。編集画面の「印刷用表示」から開いてください。', true);
+      return;
+    }
+    google.script.run
+      .withSuccessHandler(function (r) {
+        if (!r || !r.ok) { status((r && r.message) || '楽譜を読み込めませんでした。', true); return; }
+        var c = StoreLib.checkLoadedScore(r.score);
+        if (!c.ok) { status('楽譜を表示できませんでした: ' + c.reason, true); return; }
+        draw(c.score);
+      })
+      .withFailureHandler(function () {
+        status('サーバーとやりとりできませんでした。インターネットにつながっているか確かめて、ページを読み込み直してください。', true);
+      })
+      .loadScore(id);
+  })();
+</script>

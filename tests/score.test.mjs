@@ -193,3 +193,17 @@ test('対応表の at は小節の頭からの位置（表示用の休符も）'
   const { map } = ScoreLib.scoreToAbcWithMap(s);
   assert.deepEqual(plain(map.filter((m) => m.staff === 'upper').map((m) => m.at)), [0, 2, 10, 12]);
 });
+
+test('印刷用の ABC は曲名・テンポの表示を外し、小節・歌詞・コードは残す', () => {
+  const s = ScoreLib.createEmptyScore();
+  s.title = 'かえるのうた';
+  s.measures[0].upper = [note('C', 4, 'q', { lyrics: ['か'] }), note('D', 4, 'h', { dots: 1 })];
+  s.measures[0].chords = [{ beat: 0, symbol: 'C' }];
+  const abc = ScoreLib.scoreToPrintAbc(s);
+  assert.doesNotMatch(abc, /^T:/m);
+  assert.doesNotMatch(abc, /^Q:/m);
+  assert.match(abc, /^M:4\/4$/m);
+  assert.match(abc, /"C"C4/);
+  assert.match(abc, /^w: か/m);
+  assert.equal(abc, ScoreLib.scoreToAbc(s).split('\n').filter((l) => !/^[TQ]:/.test(l)).join('\n'));
+});

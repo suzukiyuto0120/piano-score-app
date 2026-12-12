@@ -3,13 +3,36 @@
  */
 
 /**
- * Web アプリの URL を開いたときに呼ばれ、画面（Index.html）を返す。
+ * Web アプリの URL を開いたときに呼ばれ、画面を返す。
+ * ?view=print&id=楽譜ID のときは印刷専用の画面（Print.html）、それ以外は編集の画面（Index.html）。
  */
-function doGet() {
+function doGet(e) {
+  var p = (e && e.parameter) || {};
+  if (p.view === 'print') {
+    var t = HtmlService.createTemplateFromFile('Print');
+    t.scoreId = String(p.id || ''); // テンプレートでは <?= ?> で書き出す（自動でエスケープされる）
+    return t.evaluate()
+      .setTitle(printTitle_(t.scoreId)) // PDF に保存するときのファイル名になる
+      .addMetaTag('viewport', 'width=device-width, initial-scale=1');
+  }
   return HtmlService.createTemplateFromFile('Index')
     .evaluate()
     .setTitle('楽譜作成アプリ')
     .addMetaTag('viewport', 'width=device-width, initial-scale=1');
+}
+
+/** 印刷画面のタブの名前（曲名）。読めなければ決まった名前。 */
+function printTitle_(id) {
+  try {
+    return titleFromFileName(scoreFile_(dataFolder_(), id).getName());
+  } catch (e) {
+    return '印刷用表示｜楽譜作成アプリ';
+  }
+}
+
+/** この Web アプリの URL（印刷用表示を新しいタブで開くため）。 */
+function getAppUrl() {
+  return ScriptApp.getService().getUrl();
 }
 
 /**

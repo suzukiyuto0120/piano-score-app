@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="ja">
+  <head>
+    <base target="_top">
+    <meta charset="utf-8">
+    <?!= include('css_print') ?>
+    <script src="https://cdn.jsdelivr.net/npm/abcjs@6.7.3/dist/abcjs-basic-min.js"></script>
+  </head>
+  <body data-score-id="<?= scoreId ?>">
+    <div class="no-print toolbar">
+      <button type="button" id="btn-print" disabled>🖨 印刷する</button>
+      <div class="howto">
+        <b>PDF にするには：</b>「印刷する」を押し、印刷の画面で<br>
+        ①「送信先」を <b>PDF に保存</b> ② 用紙サイズを <b>A4</b> ③「詳細設定」の <b>ヘッダーとフッター</b> のチェックを外す → 「保存」
+      </div>
+      <p id="print-status" class="status">楽譜を読み込んでいます…</p>
+    </div>
+
+    <main class="sheet">
+      <header class="sheet-head" id="sheet-head" hidden>
+        <h1 id="sheet-title"></h1>
+        <div class="tempo" id="sheet-tempo"></div>
+      </header>
+      <div id="sheet-score"></div>
+    </main>
+
+    <?!= include('lib_score') ?>
+    <?!= include('lib_store') ?>
+    <?!= include('js_print') ?>
+  </body>
+</html>

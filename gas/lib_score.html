@@ -281,6 +281,17 @@ var ScoreLib = (function () {
     return scoreToAbcWithMap(score).abc;
   }
 
+  /**
+   * 印刷用の ABC。曲名とテンポは印刷画面が自分で（曲名は上の真ん中、テンポは右上に）出すので、ABC の表示からは外す。
+   * @param {object} score ScoreData
+   * @return {string}
+   */
+  function scoreToPrintAbc(score) {
+    return scoreToAbc(score).split('\n').filter(function (line) {
+      return line.indexOf('T:') !== 0 && line.indexOf('Q:') !== 0;
+    }).join('\n');
+  }
+
   /** 調号で ♯・♭ が付く音の alter（例: keyFifths=1 の F → 1）。 */
   function keyAlter(fifths, step) {
     var sharps = 'FCGDAEB';
@@ -296,6 +307,7 @@ var ScoreLib = (function () {
     keyLabel: keyLabel,
     keyName: function (fifths) { var k = KEYS[String(fifths)]; return k ? k[1] : ''; },
     scoreToAbc: scoreToAbc,
+    scoreToPrintAbc: scoreToPrintAbc,
     scoreToAbcWithMap: scoreToAbcWithMap,
     lyricAbcText: lyricAbcText,
     measureUnits: measureUnits,
