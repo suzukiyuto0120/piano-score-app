@@ -1,0 +1,94 @@
+<script>
+  /*
+   * 楽譜エディタの画面（ステップ4：設定パネルと大譜表の表示）。
+   * 楽譜の中身は score（ScoreData）1つだけが正。表示は毎回 score から ABC を作り直して abcjs で描く。
+   */
+  (function () {
+    var PRESET_TIMES = ['2/4', '3/4', '4/4', '6/8'];
+    var score = null;
+
+    function $(id) { return document.getElementById(id); }
+
+    function setStatus(text, isError) {
+      $('editor-status').textContent = text;
+      $('editor-status').className = 'status' + (isError ? ' error' : '');
+    }
+
+    if (typeof ScoreLib === 'undefined' || typeof ABCJS === 'undefined') {
+      setStatus(typeof ABCJS === 'undefined'
+        ? '楽譜を表示する部品（abcjs）を読み込めませんでした。インターネットにつながっているか確かめて、ページを読み込み直してください。'
+        : '画面の読み込みに失敗しました。ページを読み込み直してください。', true);
+      return;
+    }
+
+    /** 設定パネルの表示を score に合わせる。 */
+    function syncPanel() {
+      var s = score.settings;
+      $('set-title').value = score.title;
+      $('set-clef-upper').value = s.clefs.upper;
+      $('set-clef-lower').value = s.clefs.lower;
+      var time = s.beats + '/' + s.beatType;
+      var isPreset = PRESET_TIMES.indexOf(time) >= 0 && $('set-time').value !== 'other';
+      $('set-time').value = isPreset ? time : 'other';
+      $('time-other').hidden = isPreset;
+      $('set-beats').value = s.beats;
+      $('set-beat-type').value = String(s.beatType);
+      $('set-key').value = String(s.keyFifths);
+      $('set-tempo').value = s.tempo;
+    }
+
+    /** score から楽譜を描き直す。 */
+    function render() {
+      try {
+        ABCJS.renderAbc('score', ScoreLib.scoreToAbc(score), {
+          responsive: 'resize',
+          add_classes: true,
+          staffwidth: 900
+        });
+        setStatus('');
+      } catch (e) {
+        setStatus('楽譜を表示できませんでした。ページを読み込み直してください。', true);
+      }
+    }
+
+    /** 設定を変えて描き直す。 */
+    function update(patch) {
+      score = ScoreLib.applySettings(score, patch);
+      syncPanel();
+      render();
+    }
+
+    // 調号の選択肢（♭7〜♯7）
+    for (var f = -7; f <= 7; f++) {
+      var opt = document.createElement('option');
+      opt.value = String(f);
+      opt.textContent = ScoreLib.keyLabel(f);
+      $('set-key').appendChild(opt);
+    }
+
+    $('set-title').addEventListener('input', function () {
+      score = ScoreLib.applySettings(score, { title: this.value });
+      render();
+    });
+    $('set-title').addEventListener('change', function () { syncPanel(); });
+    $('set-clef-upper').addEventListener('change', function () { update({ clefUpper: this.value }); });
+    $('set-clef-lower').addEventListener('change', function () { update({ clefLower: this.value }); });
+    $('set-time').addEventListener('change', function () {
+      if (this.value === 'other') {
+        $('time-other').hidden = false;
+        return;
+      }
+      var parts = this.value.split('/');
+      update({ beats: parts[0], beatType: parts[1] });
+    });
+    $('set-beats').addEventListener('change', function () { update({ beats: this.value }); });
+    $('set-beat-type').addEventListener('change', function () { update({ beatType: this.value }); });
+    $('set-key').addEventListener('change', function () { update({ keyFifths: Number(this.value) }); });
+    $('set-tempo').addEventListener('change', function () { update({ tempo: this.value }); });
+
+    // 新しい楽譜で始める（保存・読み込みはステップ9）
+    score = ScoreLib.createEmptyScore();
+    syncPanel();
+    render();
+  })();
+</script>

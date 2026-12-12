@@ -1,16 +1,13 @@
 // gas/lib_recording.html と recorder/lib/result.js のテスト。実行: node --test tests/*.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import vm from 'node:vm';
+import { readGasHtml, loadGasLib } from './helpers/gas.mjs';
 import { buildRecordingResult, isAllowedReturnOrigin, resultFileName, RESULT_TYPE } from '../recorder/lib/result.js';
 
 // GAS 用のファイルを Node で実行して RecordingLib を取り出す
-const html = fs.readFileSync(new URL('../gas/lib_recording.html', import.meta.url), 'utf8');
+const html = readGasHtml('lib_recording');
 const code = html.match(/<script>([\s\S]*)<\/script>/)[1];
-const ctx = {};
-vm.runInNewContext(code + '\nthis.RecordingLib = RecordingLib;', ctx);
-const { RecordingLib } = ctx;
+const RecordingLib = loadGasLib('lib_recording', 'RecordingLib');
 
 const sample = () => buildRecordingResult({
   engine: 'onsets-and-frames',

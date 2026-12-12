@@ -4,9 +4,56 @@
     <base target="_top">
     <meta charset="utf-8">
     <?!= include('css') ?>
+    <script src="https://cdn.jsdelivr.net/npm/abcjs@6.7.3/dist/abcjs-basic-min.js"></script>
   </head>
   <body>
     <h1>楽譜作成アプリ（準備中）</h1>
+
+    <section id="editor">
+      <div class="settings">
+        <label class="field wide">曲名
+          <input type="text" id="set-title" maxlength="100">
+        </label>
+        <label class="field">上段の音部記号
+          <select id="set-clef-upper">
+            <option value="treble">ト音記号</option>
+            <option value="bass">ヘ音記号</option>
+          </select>
+        </label>
+        <label class="field">下段の音部記号
+          <select id="set-clef-lower">
+            <option value="treble">ト音記号</option>
+            <option value="bass">ヘ音記号</option>
+          </select>
+        </label>
+        <div class="field">拍子
+          <select id="set-time">
+            <option value="2/4">2/4</option>
+            <option value="3/4">3/4</option>
+            <option value="4/4">4/4</option>
+            <option value="6/8">6/8</option>
+            <option value="other">その他</option>
+          </select>
+          <span id="time-other" hidden>
+            <input type="number" id="set-beats" min="1" max="12" class="num"> /
+            <select id="set-beat-type">
+              <option value="2">2</option>
+              <option value="4">4</option>
+              <option value="8">8</option>
+              <option value="16">16</option>
+            </select>
+          </span>
+        </div>
+        <label class="field">調号
+          <select id="set-key"></select>
+        </label>
+        <label class="field">テンポ（♩＝40〜208）
+          <input type="number" id="set-tempo" min="40" max="208" class="num">
+        </label>
+      </div>
+      <p id="editor-status" class="status"></p>
+      <div id="score" class="score"></div>
+    </section>
 
     <h2>録音して入力（試作）</h2>
     <div class="row">
@@ -29,7 +76,9 @@
       </table>
     </div>
 
+    <?!= include('lib_score') ?>
     <?!= include('lib_recording') ?>
+    <?!= include('js_editor') ?>
     <?!= include('js_app') ?>
   </body>
 </html>

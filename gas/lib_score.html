@@ -1,0 +1,197 @@
+<script>
+/*
+ * 楽譜データ（ScoreData。docs/SPEC.md §5）を扱う純粋関数。
+ * 画面表示は毎回 ScoreData から ABC 記法を作り直す（ABC は保存しない）。
+ * GAS の画面では Index.html で include('lib_score') として読み込む。
+ * テスト（Node.js）では script 要素の中身を取り出し、vm で実行して ScoreLib を取り出す。
+ * ※ GAS は script 要素の外の文字を HTML として扱い、比較の記号を書き換えてしまうので、必ず script 要素で囲む。
+ */
+var ScoreLib = (function () {
+  var DEFAULT_TITLE = '無題';
+  var BEAT_TYPES = [2, 4, 8, 16];
+  var CLEFS = ['treble', 'bass'];
+  // L:1/16 を単位にした長さ（16分音符 = 1）
+  var DURATION_UNITS = { w: 16, h: 8, q: 4, '8': 2, '16': 1 };
+  // 休符で埋めるときに使う長さ（付点なし、長い順）
+  var REST_UNITS = [16, 8, 4, 2, 1];
+  // keyFifths（−7〜+7）→ ABC の K: と日本語の調名
+  var KEYS = {
+    '-7': ['Cb', '変ハ長調', '変イ短調'], '-6': ['Gb', '変ト長調', '変ホ短調'], '-5': ['Db', '変ニ長調', '変ロ短調'],
+    '-4': ['Ab', '変イ長調', 'ヘ短調'], '-3': ['Eb', '変ホ長調', 'ハ短調'], '-2': ['Bb', '変ロ長調', 'ト短調'],
+    '-1': ['F', 'ヘ長調', 'ニ短調'], '0': ['C', 'ハ長調', 'イ短調'], '1': ['G', 'ト長調', 'ホ短調'],
+    '2': ['D', 'ニ長調', 'ロ短調'], '3': ['A', 'イ長調', '嬰ヘ短調'], '4': ['E', 'ホ長調', '嬰ハ短調'],
+    '5': ['B', 'ロ長調', '嬰ト短調'], '6': ['F#', '嬰ヘ長調', '嬰ニ短調'], '7': ['C#', '嬰ハ長調', '嬰イ短調']
+  };
+
+  function clone(obj) {
+    return JSON.parse(JSON.stringify(obj));
+  }
+
+  function emptyMeasure() {
+    return { upper: [], lower: [], chords: [] };
+  }
+
+  /** 新しい楽譜（ト音・ヘ音、4/4、ハ長調、テンポ100、空の4小節）。 */
+  function createEmptyScore() {
+    return {
+      version: 1,
+      id: null,
+      title: DEFAULT_TITLE,
+      createdAt: null,
+      updatedAt: null,
+      updatedBy: null,
+      settings: { tempo: 100, beats: 4, beatType: 4, keyFifths: 0, clefs: { upper: 'treble', lower: 'bass' } },
+      measures: [emptyMeasure(), emptyMeasure(), emptyMeasure(), emptyMeasure()]
+    };
+  }
+
+  /** 整数にして範囲に収める。数でなければ元の値。 */
+  function clampInt(value, min, max, fallback) {
+    var n = Math.round(Number(value));
+    if (value === '' || value === null || !isFinite(n)) return fallback;
+    return Math.min(max, Math.max(min, n));
+  }
+
+  /** 曲名を整える（改行は空白に、前後の空白を除き、最大100文字。空なら「無題」）。 */
+  function normalizeTitle(title) {
+    var t = String(title == null ? '' : title).replace(/[\r\n]+/g, ' ').trim().slice(0, 100);
+    return t || DEFAULT_TITLE;
+  }
+
+  /**
+   * 設定を変えた新しい楽譜を返す（元の楽譜は変えない）。値は範囲に収める。
+   * @param {object} score
+   * @param {{title?:string, tempo?:number, beats?:number, beatType?:number, keyFifths?:number, clefUpper?:string, clefLower?:string}} patch
+   */
+  function applySettings(score, patch) {
+    var next = clone(score);
+    var s = next.settings;
+    if ('title' in patch) next.title = normalizeTitle(patch.title);
+    if ('tempo' in patch) s.tempo = clampInt(patch.tempo, 40, 208, s.tempo);
+    if ('beats' in patch) s.beats = clampInt(patch.beats, 1, 12, s.beats);
+    if ('beatType' in patch && BEAT_TYPES.indexOf(Number(patch.beatType)) >= 0) s.beatType = Number(patch.beatType);
+    if ('keyFifths' in patch) s.keyFifths = clampInt(patch.keyFifths, -7, 7, s.keyFifths);
+    if ('clefUpper' in patch && CLEFS.indexOf(patch.clefUpper) >= 0) s.clefs.upper = patch.clefUpper;
+    if ('clefLower' in patch && CLEFS.indexOf(patch.clefLower) >= 0) s.clefs.lower = patch.clefLower;
+    return next;
+  }
+
+  /** 調号の表示名（例: 「♯1つ（ト長調／ホ短調）」）。 */
+  function keyLabel(fifths) {
+    var k = KEYS[String(fifths)];
+    var count = fifths === 0 ? 'なし' : (fifths > 0 ? '♯' : '♭') + Math.abs(fifths) + 'つ';
+    return count + '（' + k[1] + '／' + k[2] + '）';
+  }
+
+  /** 1小節の長さ（16分音符の数）。 */
+  function measureUnits(settings) {
+    return settings.beats * 16 / settings.beatType;
+  }
+
+  /** 音符・休符の長さ（16分音符の数）。 */
+  function eventUnits(ev) {
+    return DURATION_UNITS[ev.duration] * (ev.dots ? 1.5 : 1);
+  }
+
+  /** ABC の長さの書き方（1 は省略、1.5 は 3/2）。 */
+  function abcLength(units) {
+    if (units === 1) return '';
+    if (units === Math.floor(units)) return String(units);
+    return (units * 2) + '/2';
+  }
+
+  /** 1つの音の高さを ABC にする（C4 → C、C5 → c、C6 → c'、C3 → C,）。 */
+  function pitchToAbc(p) {
+    var acc = { sharp: '^', flat: '_', natural: '=' }[p.accidental] || '';
+    var name;
+    if (p.octave >= 5) {
+      name = p.step.toLowerCase() + new Array(p.octave - 5 + 1).join("'");
+    } else {
+      name = p.step.toUpperCase() + new Array(4 - p.octave + 1).join(',');
+    }
+    return acc + name;
+  }
+
+  /** 長さを休符で埋める（付点なしの長い順）。 */
+  function restsFor(units) {
+    var out = [];
+    var rest = units;
+    for (var i = 0; i < REST_UNITS.length && rest > 0; i++) {
+      while (rest >= REST_UNITS[i]) {
+        out.push('z' + abcLength(REST_UNITS[i]));
+        rest -= REST_UNITS[i];
+      }
+    }
+    return out;
+  }
+
+  /**
+   * 1段・1小節分を ABC にする。拍が足りない分は表示だけ休符で埋める。
+   * 空の小節は、1小節ちょうどの長さの休符1つにする（abcjs はどの拍子でも小節の真ん中の全休符で描く）。
+   */
+  function measureToAbc(events, settings) {
+    if (events.length === 0) return 'z' + abcLength(measureUnits(settings));
+    var parts = [];
+    var used = 0;
+    events.forEach(function (ev) {
+      var units = eventUnits(ev);
+      used += units;
+      if (ev.type === 'rest') {
+        parts.push('z' + abcLength(units));
+        return;
+      }
+      var pitches = ev.pitches.map(pitchToAbc);
+      var body = pitches.length > 1 ? '[' + pitches.join('') + ']' : pitches[0];
+      parts.push(body + abcLength(units) + (ev.tieToNext ? '-' : ''));
+    });
+    var remain = measureUnits(settings) - used;
+    if (remain > 0) parts = parts.concat(restsFor(remain));
+    return parts.join(' ');
+  }
+
+  /** ABC のヘッダーで表示が壊れる文字を置き換える。 */
+  function abcSafeText(text) {
+    return String(text).replace(/[\r\n]+/g, ' ').replace(/%/g, '％').replace(/\\/g, '＼');
+  }
+
+  var MEASURES_PER_LINE = 4;
+
+  /**
+   * 楽譜データを ABC 記法にする（abcjs で表示するため）。
+   * @param {object} score ScoreData
+   * @return {string}
+   */
+  function scoreToAbc(score) {
+    var s = score.settings;
+    var lines = [
+      'X:1',
+      'T:' + abcSafeText(score.title),
+      'M:' + s.beats + '/' + s.beatType,
+      'L:1/16',
+      'Q:1/4=' + s.tempo,
+      '%%score {RH | LH}',
+      '%%stretchlast true',
+      'V:RH clef=' + s.clefs.upper,
+      'V:LH clef=' + s.clefs.lower,
+      'K:' + KEYS[String(s.keyFifths)][0]
+    ];
+    var ms = score.measures;
+    for (var start = 0; start < ms.length; start += MEASURES_PER_LINE) {
+      var chunk = ms.slice(start, start + MEASURES_PER_LINE);
+      var isLast = start + MEASURES_PER_LINE >= ms.length;
+      var end = isLast ? ' |]' : ' |';
+      lines.push('[V:RH] ' + chunk.map(function (m) { return measureToAbc(m.upper, s); }).join(' | ') + end);
+      lines.push('[V:LH] ' + chunk.map(function (m) { return measureToAbc(m.lower, s); }).join(' | ') + end);
+    }
+    return lines.join('\n') + '\n';
+  }
+
+  return {
+    createEmptyScore: createEmptyScore,
+    applySettings: applySettings,
+    keyLabel: keyLabel,
+    scoreToAbc: scoreToAbc,
+    measureUnits: measureUnits
+  };
+})();
+</script>
