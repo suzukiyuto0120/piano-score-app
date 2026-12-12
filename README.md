@@ -129,7 +129,7 @@ main ブランチの `recorder/` だけを GitHub Pages に公開します。
 
 ### テスト
 
-採譜結果・録音結果・楽譜データを扱う関数（`recorder/lib/*.js`、`gas/lib_recording.html`、`gas/lib_score.html`、`gas/lib_input.html`、`gas/lib_transpose.html`、`gas/lib_import.html`）のテストは、次のコマンドで実行します。
+採譜結果・録音結果・楽譜データを扱う関数（`recorder/lib/*.js`、`gas/lib_recording.html`、`gas/lib_score.html`、`gas/lib_input.html`、`gas/lib_transpose.html`、`gas/lib_import.html`、`gas/lib_store.html`、`gas/Code.js` の一部）のテストは、次のコマンドで実行します。
 `gas/lib_*.html` は script 要素で囲んだ JS です（GAS は script 要素の外の `<` などを書き換えるため、必ず囲む）。
 テストでは script 要素の中身を取り出し、Node の `vm` で実行して確かめます。
 
@@ -146,6 +146,18 @@ node --test tests/*.test.mjs
 |---|---|---|
 | `RECORDER_URL` | 録音ページ（GitHub Pages）の URL。値は `https://suzukiyuto0120.github.io/piano-score-app/` | 3 |
 | `DATA_FOLDER_ID` | 楽譜を保存する共有フォルダの ID | 9 |
+
+### 保存先の共有フォルダを用意する（ステップ9・最初の1回だけ）
+
+1. 自分の Google ドライブで「新規」→「新しいフォルダ」→ 名前を「楽譜アプリデータ」にする。
+2. フォルダを右クリック →「共有」→ 母・姉の Google アカウントを入れ、権限を「編集者」にして「送信」。
+3. フォルダを開き、アドレス欄の `https://drive.google.com/drive/folders/` の**後ろの文字列**をコピーする（これがフォルダ ID）。
+4. 上の手順でスクリプトプロパティ `DATA_FOLDER_ID` に貼り付けて保存する。
+5. `clasp push` の後、テスト用 URL を開くと、初回は「このアプリは Google で確認されていません」と出る。
+   自作のアプリなので「詳細」→「楽譜作成アプリ（安全ではないページ）に移動」→「許可」で進めてよい（家族も最初の1回だけ同じ操作をする）。
+
+- 一覧の「更新した人」を出すため、GAS の **Drive API（高度なサービス）** を使う（`appsscript.json` に記載。無料）。
+- 楽譜の削除はドライブのゴミ箱への移動だけ。ゴミ箱に移せるのはファイルを作った人だけ（ドライブの決まり）。
 
 ## 開発の進め方
 

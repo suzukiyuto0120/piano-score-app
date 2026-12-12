@@ -75,6 +75,29 @@
     background: #fff8e1; border: 1px solid #f9a825; border-radius: 6px; }
   .play-confirm[hidden] { display: none; }
   .sep { display: inline-block; width: 1rem; }
+  #list-view[hidden], #editor[hidden] { display: none; }
+  .list-head, .save-bar { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; margin: .4rem 0 .6rem; }
+  .pal-btn.big { font-size: 1.1rem; padding: .5rem 1rem; }
+  .search { display: flex; align-items: center; gap: .4rem; }
+  .search input { font-size: 1rem; padding: .3rem .5rem; width: 14em; }
+  .score-list { border-collapse: collapse; width: 100%; max-width: 960px; }
+  .score-list th, .score-list td { border-bottom: 1px solid #ddd; padding: .45rem .6rem; text-align: left; }
+  .score-list th { background: #f1f3f4; font-weight: normal; color: #444; }
+  .score-list td.title { font-size: 1.05rem; }
+  .score-list td.title a { color: #174ea6; cursor: pointer; text-decoration: underline; }
+  .score-list td.actions { white-space: nowrap; text-align: right; }
+  .score-list td.actions button { margin-left: .3rem; }
+  .score-list tr.empty td { color: #666; text-align: center; padding: 1.5rem; }
+  .save-bar { padding: .4rem .6rem; background: #f1f3f4; border-radius: 8px; }
+  .save-state { font-size: .95rem; color: #188038; }
+  .save-state.dirty { color: #c5221f; font-weight: bold; }
+  .confirm-box { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: .4rem 0; padding: .5rem .8rem; background: #e8f0fe; border: 2px solid #1a73e8; border-radius: 8px; }
+  .confirm-box.warn { background: #fef7e0; border-color: #f9a825; }
+  .confirm-box[hidden] { display: none; }
+  .confirm-box input[type=text] { font-size: 1rem; padding: .25rem .4rem; width: 18em; }
+  .pal-btn.danger { color: #c5221f; }
+  .pal-btn.primary { background: #1a73e8; color: #fff; border-color: #1a73e8; }
+  .pal-btn.primary:disabled { background: #9bbcf0; border-color: #9bbcf0; }
   .file-btn { position: relative; overflow: hidden; display: inline-flex; align-items: center; cursor: pointer; }
   .file-btn input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
   .import-panel { margin: .6rem 0; padding: .6rem .8rem; background: #e8f0fe; border: 2px solid #1a73e8; border-radius: 8px; }

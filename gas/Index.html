@@ -9,7 +9,48 @@
   <body>
     <h1>楽譜作成アプリ（準備中）</h1>
 
-    <section id="editor">
+    <section id="list-view">
+      <div class="list-head">
+        <button type="button" class="pal-btn primary big" id="btn-new">＋ 新しい楽譜</button>
+        <label class="search">曲名で探す <input type="search" id="list-search" placeholder="例：かえる"></label>
+        <button type="button" class="pal-btn" id="btn-reload-list">一覧を読み込み直す</button>
+      </div>
+      <p id="list-status" class="status"></p>
+      <div class="confirm-box" id="trash-confirm" hidden>
+        <span id="trash-confirm-text"></span>
+        <button type="button" class="pal-btn danger" id="trash-ok">ゴミ箱へ</button>
+        <button type="button" class="pal-btn" id="trash-cancel">やめる</button>
+      </div>
+      <table class="score-list">
+        <thead><tr><th>曲名</th><th>最終更新</th><th>更新した人</th><th></th></tr></thead>
+        <tbody id="list-rows"></tbody>
+      </table>
+    </section>
+
+    <section id="editor" hidden>
+      <div class="save-bar">
+        <button type="button" class="pal-btn" id="btn-back">← 一覧へ戻る</button>
+        <button type="button" class="pal-btn primary" id="btn-save">保存</button>
+        <button type="button" class="pal-btn" id="btn-save-as">別名で保存</button>
+        <span id="save-state" class="save-state"></span>
+      </div>
+      <div class="confirm-box" id="save-as-box" hidden>
+        <label>新しい曲名 <input type="text" id="save-as-title" maxlength="100"></label>
+        <button type="button" class="pal-btn primary" id="save-as-ok">この名前で保存</button>
+        <button type="button" class="pal-btn" id="save-as-cancel">キャンセル</button>
+      </div>
+      <div class="confirm-box warn" id="conflict-box" hidden>
+        <span id="conflict-text"></span>
+        <button type="button" class="pal-btn" id="conflict-save-as">別名で保存</button>
+        <button type="button" class="pal-btn danger" id="conflict-overwrite">上書き</button>
+        <button type="button" class="pal-btn" id="conflict-cancel">キャンセル</button>
+      </div>
+      <div class="confirm-box warn" id="leave-box" hidden>
+        <span>保存していない変更があります。</span>
+        <button type="button" class="pal-btn primary" id="leave-save">保存して戻る</button>
+        <button type="button" class="pal-btn" id="leave-discard">保存せずに戻る</button>
+        <button type="button" class="pal-btn" id="leave-cancel">キャンセル</button>
+      </div>
       <div class="settings">
         <label class="field wide">曲名
           <input type="text" id="set-title" maxlength="100">
@@ -176,9 +217,11 @@
     <?!= include('lib_input') ?>
     <?!= include('lib_transpose') ?>
     <?!= include('lib_import') ?>
+    <?!= include('lib_store') ?>
     <?!= include('lib_recording') ?>
     <?!= include('js_editor') ?>
     <?!= include('js_player') ?>
     <?!= include('js_app') ?>
+    <?!= include('js_store') ?>
   </body>
 </html>

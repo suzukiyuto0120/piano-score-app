@@ -93,6 +93,16 @@
       setPlaying: function (on) { playing = !!on; if (playing) { showBase(); setHover(null); } },
       /** InputLib などの結果 {ok, score} で楽譜を置き換える（元に戻せる）。 */
       replaceScore: function (result, message) { return apply(result, message); },
+      /** 読み込んだ楽譜（または新しい楽譜）に入れ替える。元に戻す・やり直しの履歴は空にする。 */
+      loadScore: function (next) {
+        score = next;
+        undoStack = [];
+        redoStack = [];
+        lastAction = null;
+        selectedId = null;
+        lastMeasure = 0;
+        afterChange();
+      },
       setStatus: setStatus,
       on: function (kind, fn) { listeners[kind].push(fn); }
     };
@@ -1225,6 +1235,7 @@
     function onKeyDown(evt) {
       var tag = evt.target.tagName;
       if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+      if ($('editor').hidden) return; // 一覧画面のときは何もしない
       var mod = evt.ctrlKey || evt.metaKey;
       var key = evt.key.toLowerCase();
       if (mod && key === 'z') { evt.preventDefault(); if (evt.shiftKey) redo(); else undo(); return; }
@@ -1323,7 +1334,7 @@
     $('score').addEventListener('mouseleave', onMouseLeave);
     document.addEventListener('keydown', onKeyDown);
 
-    // 新しい楽譜で始める（保存・読み込みはステップ9）
+    // 空の楽譜で用意しておく（起動時は一覧画面。開く・新しい楽譜は js_store から loadScore で入れ替える）
     score = ScoreLib.createEmptyScore();
     try {
       glyphs = buildGlyphs();

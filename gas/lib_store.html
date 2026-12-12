@@ -1,0 +1,108 @@
+<script>
+/*
+ * 楽譜の一覧・保存まわりの純粋関数（画面に依存しない）。
+ * GAS の画面では Index.html で include('lib_store') として読み込む。
+ * テスト（Node.js）では script 要素の中身を取り出し、vm で実行して StoreLib を取り出す。
+ * ※ GAS は script 要素の外の文字を HTML として扱い、比較の記号を書き換えてしまうので、必ず script 要素で囲む。
+ */
+var StoreLib = (function () {
+  var DURATIONS = { w: 1, h: 1, q: 1, '8': 1, '16': 1 };
+
+  /** 検索用に文字をそろえる（全角半角・大文字小文字・カタカナとひらがなの違いをなくす）。 */
+  function normalizeForSearch(text) {
+    var s = String(text == null ? '' : text);
+    if (s.normalize) s = s.normalize('NFKC');
+    s = s.toLowerCase().replace(/[ァ-ヶ]/g, function (c) {
+      return String.fromCharCode(c.charCodeAt(0) - 0x60);
+    });
+    return s.replace(/\s+/g, '');
+  }
+
+  /** 曲名が検索の言葉を含むか（空の検索なら全部）。 */
+  function matchTitle(title, query) {
+    var q = normalizeForSearch(query);
+    return !q || normalizeForSearch(title).indexOf(q) >= 0;
+  }
+
+  /** 検索で絞り、新しい順に並べる（元の配列は変えない）。 */
+  function filterList(items, query) {
+    return items.filter(function (it) { return matchTitle(it.title, query); })
+      .sort(function (a, b) { return (new Date(b.updatedAt).getTime() || 0) - (new Date(a.updatedAt).getTime() || 0); });
+  }
+
+  function pad(n) { return (n < 10 ? '0' : '') + n; }
+
+  /** 日時を日本時間で「2026/12/13 21:30」の形にする。読めなければ空。 */
+  function formatDateTime(iso) {
+    var t = new Date(iso).getTime();
+    if (!iso || !isFinite(t)) return '';
+    var d = new Date(t + 9 * 3600 * 1000);
+    return d.getUTCFullYear() + '/' + pad(d.getUTCMonth() + 1) + '/' + pad(d.getUTCDate()) + ' ' +
+      pad(d.getUTCHours()) + ':' + pad(d.getUTCMinutes());
+  }
+
+  /** 時刻だけ（「21:30」）。 */
+  function formatTime(iso) {
+    var s = formatDateTime(iso);
+    return s ? s.slice(-5) : '';
+  }
+
+  /** 別名で保存するときの曲名の初期値（「曲名（2）」、すでに（n）なら n+1）。 */
+  function nextTitle(title) {
+    var t = String(title || '無題');
+    var m = /^(.*)（(\d+)）$/.exec(t);
+    return m ? m[1] + '（' + (Number(m[2]) + 1) + '）' : t + '（2）';
+  }
+
+  /** 保存したかどうかの比べ方：中身だけを比べる（id・日時・更新者は比べない）。 */
+  function contentKey(score) {
+    if (!score) return '';
+    return JSON.stringify({ title: score.title, settings: score.settings, measures: score.measures });
+  }
+
+  function isObj(o) { return o && typeof o === 'object' && !Array.isArray(o); }
+
+  /**
+   * 読み込んだ楽譜の形を確かめる。
+   * @return {{ok:true, score:object}|{ok:false, reason:string}}
+   */
+  function checkLoadedScore(data) {
+    if (!isObj(data)) return { ok: false, reason: '楽譜のデータではありません。' };
+    if (data.version !== 1) return { ok: false, reason: 'この楽譜は新しい版のアプリで作られたため読めません（版 ' + data.version + '）。' };
+    var s = data.settings;
+    if (!isObj(s) || !isObj(s.clefs) || !isFinite(s.tempo) || !isFinite(s.beats) || !isFinite(s.beatType) || !isFinite(s.keyFifths)) {
+      return { ok: false, reason: '楽譜の設定（テンポ・拍子・調号・音部記号）が読めません。' };
+    }
+    if (!Array.isArray(data.measures) || !data.measures.length) return { ok: false, reason: '楽譜に小節がありません。' };
+    for (var i = 0; i < data.measures.length; i++) {
+      var m = data.measures[i];
+      if (!isObj(m) || !Array.isArray(m.upper) || !Array.isArray(m.lower)) {
+        return { ok: false, reason: (i + 1) + '小節目の形が正しくありません。' };
+      }
+      var all = m.upper.concat(m.lower);
+      for (var j = 0; j < all.length; j++) {
+        var ev = all[j];
+        if (!isObj(ev) || (ev.type !== 'note' && ev.type !== 'rest') || !DURATIONS[ev.duration] || !ev.id ||
+          (ev.type === 'note' && (!Array.isArray(ev.pitches) || !ev.pitches.length))) {
+          return { ok: false, reason: (i + 1) + '小節目の音符の形が正しくありません。' };
+        }
+      }
+    }
+    var score = JSON.parse(JSON.stringify(data));
+    score.title = typeof score.title === 'string' && score.title ? score.title : '無題';
+    score.measures.forEach(function (m) { if (!Array.isArray(m.chords)) m.chords = []; });
+    return { ok: true, score: score };
+  }
+
+  return {
+    normalizeForSearch: normalizeForSearch,
+    matchTitle: matchTitle,
+    filterList: filterList,
+    formatDateTime: formatDateTime,
+    formatTime: formatTime,
+    nextTitle: nextTitle,
+    contentKey: contentKey,
+    checkLoadedScore: checkLoadedScore
+  };
+})();
+</script>
