@@ -1,0 +1,128 @@
+<script>
+/*
+ * 移調の純粋関数（画面に依存しない）。ScoreLib（lib_score）と InputLib（lib_input）を使う。
+ * どの関数も元の楽譜を変えず、新しい楽譜を返す。
+ * GAS の画面では Index.html で include('lib_transpose') として読み込む（lib_input の後）。
+ * テスト（Node.js）では script 要素の中身を取り出し、vm で実行して TransposeLib を取り出す。
+ * ※ GAS は script 要素の外の文字を HTML として扱い、比較の記号を書き換えてしまうので、必ず script 要素で囲む。
+ */
+var TransposeLib = (function () {
+  var STEPS = 'CDEFGAB';
+  var NAT = [0, 2, 4, 5, 7, 9, 11];
+  var MIDI_MIN = 21;  // A0
+  var MIDI_MAX = 108; // C8
+
+  function mod(a, n) { return ((a % n) + n) % n; }
+
+  function clone(o) { return JSON.parse(JSON.stringify(o)); }
+
+  /**
+   * 移調した後の調号。♯・♭の少ない方（同数なら♭）を選ぶ（−6〜+5）。semi が 0 なら変えない。
+   */
+  function transposedFifths(fifths, semi) {
+    if (!semi) return fifths;
+    var r = mod(fifths + 7 * semi, 12);
+    return r > 5 ? r - 12 : r;
+  }
+
+  /** 長調の主音の文字（C=0 … B=6）。 */
+  function tonicLetter(fifths) { return mod(4 * fifths, 7); }
+
+  /**
+   * 音名の文字をいくつ動かすか（例: ハ長調→ニ長調 は 1）。主音の文字の動きのうち、半音の数に近い方を選ぶ。
+   */
+  function letterShift(fifths, semi) {
+    var d = mod(tonicLetter(transposedFifths(fifths, semi)) - tonicLetter(fifths), 7);
+    var up = d;
+    var down = d - 7;
+    return Math.abs(up * 12 / 7 - semi) <= Math.abs(down * 12 / 7 - semi) ? up : down;
+  }
+
+  function midiOf(p) {
+    return (p.octave + 1) * 12 + NAT[STEPS.indexOf(p.step)] + p.alter;
+  }
+
+  /**
+   * 1つの音を移調する。文字を shift だけ動かし、高さが合うように♯・♭を付ける（♯♯・♭♭になるときは隣の文字に直す）。
+   * @return {object|null} ピアノの範囲（A0〜C8）を外れるときは null
+   */
+  function transposePitch(p, shift, semi) {
+    var target = midiOf(p) + semi;
+    if (target < MIDI_MIN || target > MIDI_MAX) return null;
+    var dia = p.octave * 7 + STEPS.indexOf(p.step) + shift;
+    for (var guard = 0; guard < 4; guard++) {
+      var letter = mod(dia, 7);
+      var octave = Math.floor(dia / 7);
+      var alter = target - ((octave + 1) * 12 + NAT[letter]);
+      if (alter > 1) { dia += 1; continue; }
+      if (alter < -1) { dia -= 1; continue; }
+      return { step: STEPS.charAt(letter), alter: alter, octave: octave, accidental: null };
+    }
+    return null;
+  }
+
+  function noteName(step, alter) {
+    return step + (alter === 1 ? '#' : alter === -1 ? 'b' : '');
+  }
+
+  /** コードネームの根音・オンコードの音を移調する（C→D、G7/B→A7/C#）。形が読めないときはそのまま。 */
+  function transposeChordSymbol(symbol, shift, semi) {
+    var m = /^([A-G])([#b]?)(.*?)(?:\/([A-G])([#b]?))?$/.exec(String(symbol));
+    if (!m) return symbol;
+    function move(step, acc) {
+      var p = { step: step, alter: acc === '#' ? 1 : acc === 'b' ? -1 : 0, octave: 4 };
+      var q = transposePitch(p, shift, semi);
+      return q ? noteName(q.step, q.alter) : step + acc;
+    }
+    return move(m[1], m[2]) + m[3] + (m[4] ? '/' + move(m[4], m[5]) : '');
+  }
+
+  /**
+   * 楽譜全体を移調する（調号・全音符・コードネーム）。タイ・歌詞・付点はそのまま。
+   * @return {{ok:boolean, score?:object, message?:string}}
+   */
+  function transposeScore(score, semi) {
+    var next = clone(score);
+    if (!semi) return { ok: true, score: next };
+    var fifths = score.settings.keyFifths;
+    var shift = letterShift(fifths, semi);
+    var outOfRange = false;
+    next.measures.forEach(function (m) {
+      ['upper', 'lower'].forEach(function (staff) {
+        m[staff].forEach(function (ev) {
+          if (ev.type !== 'note') return;
+          ev.pitches = ev.pitches.map(function (p) {
+            var q = transposePitch(p, shift, semi);
+            if (!q) { outOfRange = true; return p; }
+            return q;
+          });
+        });
+      });
+      (m.chords || []).forEach(function (c) { c.symbol = transposeChordSymbol(c.symbol, shift, semi); });
+    });
+    if (outOfRange) {
+      return { ok: false, message: 'ピアノの鍵盤の外に出る音があるので、この移調は楽譜に反映できません。移調の幅を小さくしてください。' };
+    }
+    next.settings.keyFifths = transposedFifths(fifths, semi);
+    InputLib.normalizeAccidentals(next);
+    return { ok: true, score: next };
+  }
+
+  /** 移調の表示（例: 「+2（ハ長調→ニ長調）」）。 */
+  function transposeLabel(fifths, semi) {
+    if (!semi) return '0（そのまま）';
+    return (semi > 0 ? '+' : '−') + Math.abs(semi) + '（' + ScoreLib.keyName(fifths) + '→' +
+      ScoreLib.keyName(transposedFifths(fifths, semi)) + '）';
+  }
+
+  return {
+    transposedFifths: transposedFifths,
+    letterShift: letterShift,
+    transposePitch: transposePitch,
+    transposeChordSymbol: transposeChordSymbol,
+    transposeScore: transposeScore,
+    transposeLabel: transposeLabel,
+    midiOf: midiOf
+  };
+})();
+</script>

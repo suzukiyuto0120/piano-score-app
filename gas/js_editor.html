@@ -81,7 +81,24 @@
       setStatus('やり直しました。');
     }
 
+    // ---- 再生（js_player）との窓口 ----
+    var playing = false;
+    var listeners = { change: [], pick: [], render: [] };
+    function notify(kind, arg) { listeners[kind].forEach(function (fn) { fn(arg); }); }
+
+    window.PianoEditor = {
+      getScore: function () { return score; },
+      getVisual: function () { return base && display === 'base' ? base.visual : null; },
+      getLastMeasure: function () { return lastMeasure; },
+      setPlaying: function (on) { playing = !!on; if (playing) { showBase(); setHover(null); } },
+      /** InputLib などの結果 {ok, score} で楽譜を置き換える（元に戻せる）。 */
+      replaceScore: function (result, message) { return apply(result, message); },
+      setStatus: setStatus,
+      on: function (kind, fn) { listeners[kind].push(fn); }
+    };
+
     function afterChange() {
+      notify('change');
       if (selectedId && !InputLib.findEvent(score, selectedId)) selectedId = null;
       lastMeasure = Math.min(lastMeasure, score.measures.length - 1);
       syncPanel();
@@ -360,7 +377,9 @@
     function draw(s) {
       var res = ScoreLib.scoreToAbcWithMap(s);
       var visual = ABCJS.renderAbc('score', res.abc, { add_classes: true, staffwidth: 900, responsive: 'resize' })[0];
-      return tagElements(visual, res.map);
+      var tagged = tagElements(visual, res.map);
+      tagged.visual = visual;
+      return tagged;
     }
 
     /** 元の楽譜を描き、判定用の位置を覚える。 */
@@ -373,12 +392,13 @@
         return;
       }
       elementsById = tagged.elementsById;
-      base = { layout: readLayout(), notes: tagged.notes, measureNotes: tagged.measureNotes, anchors: tagged.anchors };
+      base = { layout: readLayout(), notes: tagged.notes, measureNotes: tagged.measureNotes, anchors: tagged.anchors, visual: tagged.visual };
       display = 'base';
       previewKey = null;
       hoveredId = null;
       drawSelection();
       addGhostLayer();
+      notify('render');
     }
 
     function showBase() {
@@ -543,7 +563,7 @@
      * @return {object|null} { kind: 'select'|'place'|'chord', ... }
      */
     function planAt(evt) {
-      if (!svg() || !base) return null;
+      if (!svg() || !base || playing) return null; // 再生中は編集しない
       var p = toSvgPoint(evt);
       var hitId = hitNote(p);
       var loc = InputLib.locateClick(p, base.layout);
@@ -1172,6 +1192,7 @@
     function selectEvent(id) {
       var at = InputLib.findEvent(score, id);
       if (!at) return;
+      notify('pick', at.measure);
       selectedId = id;
       lastMeasure = at.measure;
       syncPalette();

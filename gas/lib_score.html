@@ -294,6 +294,7 @@ var ScoreLib = (function () {
     createEmptyScore: createEmptyScore,
     applySettings: applySettings,
     keyLabel: keyLabel,
+    keyName: function (fifths) { var k = KEYS[String(fifths)]; return k ? k[1] : ''; },
     scoreToAbc: scoreToAbc,
     scoreToAbcWithMap: scoreToAbcWithMap,
     lyricAbcText: lyricAbcText,

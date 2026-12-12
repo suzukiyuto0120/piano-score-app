@@ -1,0 +1,196 @@
+<script>
+  /*
+   * 再生バー（ステップ7：再生・テンポ・移調の試聴）。
+   * abcjs の synth でピアノの音を鳴らし、TimingCallbacks で鳴っている音符に色を付ける。
+   * 速さと移調の試聴は再生のときだけ使い、楽譜（ScoreData）は変えない。
+   * 「この移調を楽譜に反映」だけが、TransposeLib で楽譜を書き換える（元に戻せる）。
+   */
+  (function () {
+    var E = window.PianoEditor;
+    function $(id) { return document.getElementById(id); }
+    if (!E || typeof TransposeLib === 'undefined' || typeof ABCJS === 'undefined' || !ABCJS.synth) return;
+
+    var state = 'stopped'; // 'stopped' | 'loading' | 'playing' | 'paused'
+    var synth = null;
+    var timer = null;
+    var audioContext = null;
+    var lit = [];
+
+    function speed() { return Number($('play-speed').value) || 100; }
+    function semi() { return Number($('play-transpose').value) || 0; }
+    function startMeasure() { return Number($('play-from').value) || 0; }
+
+    function setState(next) {
+      state = next;
+      E.setPlaying(next !== 'stopped');
+      $('play-start').disabled = next === 'loading' || next === 'playing';
+      $('play-pause').disabled = next !== 'playing';
+      $('play-stop').disabled = next === 'stopped';
+      $('play-start').textContent = next === 'paused' ? '▶ 続きから' : '▶ 再生';
+    }
+
+    function unlight() {
+      lit.forEach(function (el) { el.classList.remove('is-playing'); });
+      lit = [];
+    }
+
+    /** 鳴っている音符に色を付ける（終わりは ev が null）。 */
+    function onEvent(ev) {
+      unlight();
+      if (!ev) { stop(true); return; }
+      (ev.elements || []).forEach(function (group) {
+        (group || []).forEach(function (el) {
+          if (el && el.classList) { el.classList.add('is-playing'); lit.push(el); }
+        });
+      });
+    }
+
+    function syncSpeedLabel() {
+      var tempo = E.getScore().settings.tempo;
+      $('play-speed-label').textContent = speed() + '%（♩=' + Math.round(tempo * speed() / 100) + '）';
+    }
+
+    /** 開始の小節と移調の選び方を、今の楽譜に合わせる。 */
+    function syncOptions() {
+      var score = E.getScore();
+      var from = $('play-from');
+      var keep = Math.min(startMeasure(), score.measures.length - 1);
+      if (from.options.length !== score.measures.length) {
+        from.innerHTML = '';
+        for (var i = 0; i < score.measures.length; i++) {
+          var o = document.createElement('option');
+          o.value = String(i);
+          o.textContent = i === 0 ? '最初から' : (i + 1) + '小節目から';
+          from.appendChild(o);
+        }
+      }
+      from.value = String(keep);
+      var tr = $('play-transpose');
+      var cur = semi();
+      tr.innerHTML = '';
+      for (var s = -6; s <= 6; s++) {
+        var opt = document.createElement('option');
+        opt.value = String(s);
+        opt.textContent = TransposeLib.transposeLabel(score.settings.keyFifths, s);
+        tr.appendChild(opt);
+      }
+      tr.value = String(cur);
+      $('play-apply').disabled = cur === 0;
+      syncSpeedLabel();
+    }
+
+    function start() {
+      if (state === 'paused') {
+        synth.resume();
+        timer.start();
+        setState('playing');
+        E.setStatus('続きから再生しています。');
+        return;
+      }
+      var visual = E.getVisual();
+      if (!visual) { E.setStatus('楽譜の表示が終わってから、もう一度押してください。', true); return; }
+      if (!ABCJS.synth.supportsAudio()) {
+        E.setStatus('このブラウザでは音を鳴らせません。Chrome で開いてください。', true);
+        return;
+      }
+      // 音はボタンを押したときに準備する（ブラウザの決まり）
+      var AC = window.AudioContext || window.webkitAudioContext;
+      if (!audioContext) audioContext = new AC();
+      audioContext.resume();
+      var score = E.getScore();
+      var qpm = score.settings.tempo * speed() / 100;
+      var from = startMeasure();
+      var seconds = from * (score.settings.beats * 4 / score.settings.beatType) * 60 / qpm;
+      var mySynth = new ABCJS.synth.CreateSynth();
+      synth = mySynth;
+      setState('loading');
+      E.setStatus('ピアノの音を読み込んでいます…（はじめは数秒かかります）');
+      mySynth.init({
+        audioContext: audioContext,
+        visualObj: visual,
+        options: { program: 0, midiTranspose: semi(), chordsOff: true, qpm: qpm }
+      }).then(function () {
+        return mySynth.prime();
+      }).then(function () {
+        if (synth !== mySynth || state !== 'loading') return; // 途中で停止された
+        timer = new ABCJS.TimingCallbacks(visual, { qpm: qpm, eventCallback: onEvent });
+        mySynth.start();
+        if (seconds > 0) mySynth.seek(seconds, 'seconds');
+        timer.start(seconds, 'seconds');
+        setState('playing');
+        E.setStatus('再生しています（' + (from === 0 ? '最初から' : (from + 1) + '小節目から') + '、速さ ' + speed() + '%' +
+          (semi() ? '、移調 ' + TransposeLib.transposeLabel(score.settings.keyFifths, semi()) : '') + '）。');
+      }).catch(function () {
+        stop(false);
+        E.setStatus('ピアノの音を読み込めませんでした。インターネットにつながっているか確かめて、もう一度押してください。', true);
+      });
+    }
+
+    function pause() {
+      if (state !== 'playing') return;
+      synth.pause();
+      timer.pause();
+      setState('paused');
+      E.setStatus('一時停止しました。「▶ 続きから」で続きを鳴らします。');
+    }
+
+    /** 止める。finished が true なら「最後まで再生しました」と出す。 */
+    function stop(finished) {
+      if (state === 'stopped') return;
+      try { if (synth) synth.stop(); } catch (e) { /* 読み込み中など */ }
+      try { if (timer) timer.stop(); } catch (e) { /* 何もしない */ }
+      synth = null;
+      timer = null;
+      unlight();
+      setState('stopped');
+      if (finished === true) E.setStatus('最後まで再生しました。');
+      else if (finished === false) E.setStatus('停止しました。');
+    }
+
+    // ---- 移調を楽譜に反映 ----
+
+    function askApply() {
+      var s = semi();
+      if (!s) return;
+      var f = E.getScore().settings.keyFifths;
+      $('play-confirm-text').textContent = ScoreLib.keyName(f) + 'を' + ScoreLib.keyName(TransposeLib.transposedFifths(f, s)) +
+        '（' + Math.abs(s) + '半音' + (s > 0 ? '上' : '下') + '）に書き換えます。調号・音符・コードネームが変わります。「元に戻す」で戻せます。';
+      $('play-confirm').hidden = false;
+    }
+
+    function doApply() {
+      $('play-confirm').hidden = true;
+      var s = semi();
+      var before = ScoreLib.keyName(E.getScore().settings.keyFifths);
+      stop();
+      var r = TransposeLib.transposeScore(E.getScore(), s);
+      if (!r.ok) { E.setStatus(r.message, true); return; }
+      $('play-transpose').value = '0';
+      if (E.replaceScore(r, before + 'から' + ScoreLib.keyName(r.score.settings.keyFifths) + 'に移調しました。（元に戻すで戻せます）')) syncOptions();
+    }
+
+    // ---- 画面の準備 ----
+
+    $('play-start').addEventListener('click', start);
+    $('play-pause').addEventListener('click', pause);
+    $('play-stop').addEventListener('click', function () { stop(false); });
+    $('play-speed').addEventListener('input', syncSpeedLabel);
+    $('play-speed').addEventListener('change', function () {
+      if (state !== 'stopped') { stop(); E.setStatus('速さを変えました。もう一度「▶ 再生」を押すと、この速さで鳴ります。'); }
+    });
+    $('play-transpose').addEventListener('change', function () {
+      $('play-apply').disabled = semi() === 0;
+      $('play-confirm').hidden = true;
+      if (state !== 'stopped') { stop(); E.setStatus('移調を変えました。もう一度「▶ 再生」を押すと、この高さで鳴ります。'); }
+    });
+    $('play-from').addEventListener('change', function () { if (state !== 'stopped') stop(); });
+    $('play-apply').addEventListener('click', askApply);
+    $('play-confirm-ok').addEventListener('click', doApply);
+    $('play-confirm-cancel').addEventListener('click', function () { $('play-confirm').hidden = true; });
+
+    E.on('change', function () { stop(); syncOptions(); });
+    E.on('pick', function (measure) { $('play-from').value = String(measure); });
+    setState('stopped');
+    syncOptions();
+  })();
+</script>

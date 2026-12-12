@@ -131,6 +131,20 @@
           <button type="button" class="pal-btn" id="sel-close">選ぶのをやめる</button>
         </div>
       </div>
+      <div class="play-bar" aria-label="再生">
+        <button type="button" class="pal-btn play-main" id="play-start">▶ 再生</button>
+        <button type="button" class="pal-btn" id="play-pause">⏸ 一時停止</button>
+        <button type="button" class="pal-btn" id="play-stop">■ 停止</button>
+        <label>開始 <select id="play-from"></select></label>
+        <label>速さ <input type="range" id="play-speed" min="50" max="150" step="10" value="100"> <span id="play-speed-label"></span></label>
+        <label>移調の試聴 <select id="play-transpose"></select></label>
+        <button type="button" class="pal-btn" id="play-apply">この移調を楽譜に反映</button>
+      </div>
+      <div class="play-confirm" id="play-confirm" hidden>
+        <span id="play-confirm-text"></span>
+        <button type="button" class="pal-btn primary" id="play-confirm-ok">書き換える</button>
+        <button type="button" class="pal-btn" id="play-confirm-cancel">やめる</button>
+      </div>
       <p id="editor-status" class="status"></p>
       <div id="score" class="score"></div>
     </section>
@@ -158,8 +172,10 @@
 
     <?!= include('lib_score') ?>
     <?!= include('lib_input') ?>
+    <?!= include('lib_transpose') ?>
     <?!= include('lib_recording') ?>
     <?!= include('js_editor') ?>
+    <?!= include('js_player') ?>
     <?!= include('js_app') ?>
   </body>
 </html>
