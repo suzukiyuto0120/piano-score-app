@@ -149,7 +149,10 @@ function run_(fn) {
   } catch (e) {
     var msg = e && e.message ? String(e.message) : String(e);
     // 日本語の理由（こちらで投げたもの）はそのまま、それ以外は分かりやすく包む
-    if (!/[ぁ-んァ-ヶ一-龠]/.test(msg)) msg = 'ドライブとのやりとりに失敗しました。少し待ってからもう一度試してください。（' + msg + '）';
+    if (!/[ぁ-んァ-ヶ一-龠]/.test(msg)) {
+      console.error(msg); // 英語のエラー文は画面に出さず、ログにだけ残す
+      msg = 'ドライブとのやりとりに失敗しました。少し待ってからもう一度試してください。';
+    }
     return fail_(msg);
   }
 }

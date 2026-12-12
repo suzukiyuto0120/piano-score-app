@@ -31,8 +31,8 @@
       var runner = google.script.run
         .withSuccessHandler(function (r) { onDone(r || { ok: false, message: 'サーバーから返事がありませんでした。' }); })
         .withFailureHandler(function (err) {
-          onDone({ ok: false, message: 'サーバーとやりとりできませんでした。インターネットにつながっているか確かめて、もう一度試してください。' +
-            (err && err.message ? '（' + err.message + '）' : '') });
+          if (window.console) console.error(err); // 英語のエラー文は画面に出さない
+          onDone({ ok: false, message: 'サーバーとやりとりできませんでした。インターネットにつながっているか確かめて、もう一度試してください。' });
         });
       runner[name].apply(runner, args);
     }

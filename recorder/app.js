@@ -45,7 +45,7 @@ function setRecording(blob, countIn) {
   $('btn-transcribe').disabled = !blob;
 }
 
-$('settings-text').textContent = `テンポ ♩=${settings.tempo}・${settings.beats}/${settings.beatType} 拍子で録音します（楽譜アプリの設定）。`;
+$('settings-text').textContent = `テンポ ♩=${settings.tempo}・${settings.beats}/${settings.beatType} 拍子で録音します（楽譜作成アプリの設定）。`;
 
 // ---- 1. マイクの準備 ----
 async function useMicrophone(deviceId) {
@@ -190,12 +190,13 @@ async function runTranscription() {
     const notes = await mod.transcribe(buffer, (p) => { progress.value = p; });
     const sec = ((performance.now() - t0) / 1000).toFixed(1);
     await storage.save(resultKey(engineId), { notes, seconds: Number(sec), durationSec: buffer.duration });
-    setStatus($('tr-status'), `採譜しました（${sec} 秒かかりました）。下で結果を確かめて、楽譜アプリに送ってください。`);
+    setStatus($('tr-status'), `採譜しました（${sec} 秒かかりました）。下で結果を確かめて、楽譜作成アプリに送ってください。`);
     await showResult();
     await updateSendSection();
   } catch (e) {
     console.error(e);
-    setStatus($('tr-status'), '採譜に失敗しました: ' + (e && e.message ? e.message : e), true);
+    // 英語のエラー文は画面に出さず、コンソールにだけ残す
+    setStatus($('tr-status'), '採譜できませんでした。インターネットにつながっているか確かめて、ページを読み込み直してから、もう一度「採譜する」を押してください。', true);
   } finally {
     progress.hidden = true;
     $('btn-transcribe').disabled = !recordingBlob;
@@ -256,7 +257,7 @@ async function updateSendSection() {
   $('btn-send').disabled = !has || !canSend();
   $('btn-save-json').disabled = !has;
   if (!canSend()) {
-    setStatus($('send-status'), '楽譜アプリの「録音して入力」から開いたときだけ送れます。いまは「JSON ファイルに保存」を使ってください。');
+    setStatus($('send-status'), '楽譜作成アプリの「録音して入力」から開いたときだけ送れます。いまは「結果をファイルに保存」を使ってください。');
   } else if (!has) {
     setStatus($('send-status'), '採譜すると送れます。');
   } else {
@@ -272,7 +273,7 @@ $('btn-send').addEventListener('click', async () => {
     setStatus($('send-status'), `楽譜アプリに送りました（${result.notes.length} 音）。このタブを閉じると、左隣の「楽譜作成アプリ」のタブに戻ります。`);
   } catch (e) {
     console.error(e);
-    setStatus($('send-status'), '送れませんでした。「JSON ファイルに保存」して、楽譜アプリで読み込んでください。', true);
+    setStatus($('send-status'), '送れませんでした。「結果をファイルに保存」して、楽譜作成アプリの「録音結果のファイルを読み込む」で読み込んでください。', true);
   }
 });
 
@@ -285,7 +286,7 @@ $('btn-save-json').addEventListener('click', async () => {
   a.download = resultFileName(new Date());
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-  setStatus($('send-status'), `保存しました（${a.download}）。楽譜アプリの「録音結果のファイルを読み込む」で選んでください。`);
+  setStatus($('send-status'), `保存しました（${a.download}）。楽譜作成アプリの「録音結果のファイルを読み込む」で選んでください。`);
 });
 
 // 動作確認用（開発者向け）：マイクを使わずに AudioBuffer を採譜にかける（カウントインなし）

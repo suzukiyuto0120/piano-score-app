@@ -156,11 +156,13 @@
           u.searchParams.set('beatType', String(s.beatType));
           u.searchParams.set('returnOrigin', window.location.origin);
           win.location.href = u.toString();
-          E.setStatus('録音ページを開きました（テンポ ♩=' + s.tempo + '・' + s.beats + '/' + s.beatType + ' 拍子）。録音・採譜して「この結果を楽譜アプリに送る」を押してください。');
+          E.setStatus('録音ページを開きました（テンポ ♩=' + s.tempo + '・' + s.beats + '/' + s.beatType + ' 拍子）。録音・採譜して「この結果を楽譜作成アプリに送る」を押してください。');
         })
         .withFailureHandler(function (err) {
           win.close();
-          E.setStatus('録音ページを開けませんでした: ' + (err && err.message ? err.message : err), true);
+          // 日本語の理由（録音ページの URL が無い など）はそのまま、それ以外（英語）は出さない
+          var msg = err && err.message && /[ぁ-んァ-ヶ一-龠]/.test(err.message) ? err.message : '少し待ってからもう一度押してください。';
+          E.setStatus('録音ページを開けませんでした。' + msg, true);
         })
         .getRecorderUrl();
     }

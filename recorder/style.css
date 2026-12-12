@@ -12,7 +12,7 @@ h3 { font-size: 1rem; margin-top: 1.2rem; }
 .status { min-height: 1.4em; }
 .status.error { color: #c00; font-weight: bold; }
 .row { display: flex; align-items: center; gap: 1rem; margin: .6rem 0; flex-wrap: wrap; }
-button { font-size: 1rem; padding: .5rem 1.2rem; cursor: pointer; }
+button { font-size: 1.1rem; padding: .6rem 1.4rem; cursor: pointer; border-radius: 8px; }
 button:disabled { cursor: not-allowed; }
 select { font-size: 1rem; padding: .3rem; }
 .mono { font-family: ui-monospace, Menlo, monospace; }
