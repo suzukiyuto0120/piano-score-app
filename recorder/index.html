@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>録音して採譜（試作）｜楽譜作成アプリ</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <h1>録音して採譜（試作）</h1>
+  <p class="note">ピアノを弾いて録音し、2つの採譜エンジンの結果を見比べるページです。録音した音はこのパソコンの中だけで処理し、外には送りません。</p>
+
+  <section>
+    <h2>1. 録音する</h2>
+    <div class="row">
+      <button id="btn-start">● 録音開始</button>
+      <button id="btn-stop" disabled>■ 停止</button>
+      <span id="rec-time" class="mono">0.0 秒</span>
+    </div>
+    <div class="meter"><div id="meter-bar"></div></div>
+    <div class="row">
+      <audio id="player" controls></audio>
+    </div>
+    <p id="rec-status" class="status"></p>
+  </section>
+
+  <section>
+    <h2>2. 採譜する</h2>
+    <div class="row">
+      <label>採譜エンジン：
+        <select id="engine">
+          <option value="basic-pitch">Basic Pitch（Spotify）</option>
+          <option value="onsets-and-frames">Onsets and Frames（Google Magenta）</option>
+        </select>
+      </label>
+      <button id="btn-transcribe" disabled>採譜する</button>
+    </div>
+    <p class="note">エンジンを切り替えるとページを読み込み直します（2つのエンジンは同時に読み込めないため）。録音は残ります。</p>
+    <progress id="progress" max="100" value="0" hidden></progress>
+    <p id="tr-status" class="status"></p>
+  </section>
+
+  <section>
+    <h2>3. 結果を見比べる</h2>
+    <div class="legend">
+      <span><i style="background:#1f77b4"></i>Basic Pitch</span>
+      <span><i style="background:#d62728"></i>Onsets and Frames</span>
+    </div>
+    <canvas id="roll"></canvas>
+    <h3>ほぼ同時に鳴った音ごとの比較</h3>
+    <table id="compare">
+      <thead><tr><th>開始（秒）</th><th>Basic Pitch</th><th>Onsets and Frames</th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <div class="cols">
+      <div>
+        <h3>Basic Pitch の結果 <span id="count-basic-pitch"></span></h3>
+        <table id="table-basic-pitch">
+          <thead><tr><th>開始秒</th><th>終了秒</th><th>音名</th><th>強さ</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <div>
+        <h3>Onsets and Frames の結果 <span id="count-onsets-and-frames"></span></h3>
+        <table id="table-onsets-and-frames">
+          <thead><tr><th>開始秒</th><th>終了秒</th><th>音名</th><th>強さ</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

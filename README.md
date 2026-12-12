@@ -80,6 +80,48 @@ Apps Script API を https://script.google.com/home/usersettings で有効にし�
    「このアプリは Google で確認されていません」と出たら「詳細」→「楽譜作成アプリ（安全ではないページ）に移動」で進む。
 5. 「楽譜作成アプリ（準備中）」と表示されれば成功。
 
+## 録音ページ（GitHub Pages）
+
+`recorder/` は、マイクで録音して採譜するページです。GitHub Actions（`.github/workflows/pages.yml`）が、
+main ブランチの `recorder/` だけを GitHub Pages に公開します。
+
+- URL: https://suzukiyuto0120.github.io/piano-score-app/
+- 録音した音はブラウザの中だけで処理し、外には送りません（ページのコードは公開されます）。
+
+### 公開の設定（最初の1回だけ）
+
+1. GitHub のリポジトリの「Settings」→「Pages」を開く。
+2. 「Build and deployment」の「Source」を「**GitHub Actions**」にする。
+   （ターミナルからなら `gh api -X POST repos/suzukiyuto0120/piano-score-app/pages -f build_type=workflow` でも同じ）
+3. main に push すると「Actions」タブで「録音ページを GitHub Pages に公開」が動き、終わると上の URL で開ける。
+   `recorder/` を変えていないときは、「Actions」タブからこのワークフローを選んで「Run workflow」で公開し直せる。
+
+### 自分のパソコンで確かめる
+
+マイクは `https://` か `localhost` のページでしか使えないので、次のようにして開きます。
+
+1. 次のコマンドで、簡易サーバーを起動する。
+   ```sh
+   python3 -m http.server 8000 --directory recorder
+   ```
+2. Chrome で http://localhost:8000/ を開く。
+3. 終わったらターミナルで Control + C を押してサーバーを止める。
+
+### 使い方（試作A）
+
+1. 「● 録音開始」を押し、マイクを「許可」する。ピアノを弾き、「■ 停止」を押す。
+2. 採譜エンジンを選んで「採譜する」を押す。初回はモデルの読み込みに時間がかかる。
+3. エンジンを切り替えると、ページを読み込み直して同じ録音が残る。もう一方のエンジンでも「採譜する」を押す。
+4. 「結果を見比べる」で、ピアノロール（青＝Basic Pitch、赤＝Onsets and Frames）と音名の表を見比べる。
+
+### テスト
+
+採譜結果を扱う関数（`recorder/lib/notes.js`）のテストは、次のコマンドで実行します。
+
+```sh
+node --test tests/*.test.mjs
+```
+
 ## 設定値（スクリプトプロパティ）
 
 | 名前 | 内容 | 設定するステップ |
