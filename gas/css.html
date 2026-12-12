@@ -20,4 +20,48 @@
   .field input, .field select { font-size: 1rem; padding: .3rem .4rem; }
   .field input.num { width: 4.5rem; }
   .score { margin-top: .8rem; background: #fff; border: 1px solid #ddd; border-radius: 6px; padding: .5rem; min-height: 200px; }
+  .palette { margin-top: .8rem; position: sticky; top: 0; z-index: 2; background: #fff; padding: .4rem 0 .6rem; border-bottom: 1px solid #e5e5e5; }
+  .tabs { display: flex; gap: .3rem; align-items: flex-end; border-bottom: 2px solid #1a73e8; }
+  .tab { font-size: 1.05rem; padding: .45rem 1.3rem; border: 1px solid #ccc; border-bottom: none; border-radius: 8px 8px 0 0;
+    background: #f3f3f3; cursor: pointer; }
+  .tab.on { background: #1a73e8; border-color: #1a73e8; color: #fff; font-weight: bold; }
+  .current { margin-left: auto; font-size: .95rem; color: #333; padding-bottom: .35rem; }
+  .current b { color: #1a73e8; }
+  .tab-panel[hidden] { display: none; }
+  .tab-panel { display: flex; flex-wrap: wrap; gap: .45rem; align-items: center; padding: .6rem 0 .4rem; }
+  .tool { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: .2rem;
+    min-width: 5.2rem; height: 4.6rem; padding: .3rem .4rem; font-size: .9rem; border: 1px solid #bbb; border-radius: 8px;
+    background: #fff; cursor: pointer; }
+  .tool:hover { border-color: #1a73e8; }
+  .tool.on { background: #e8f0fe; border: 2px solid #1a73e8; color: #174ea6; font-weight: bold; }
+  .icon { display: flex; align-items: center; justify-content: center; height: 2.6rem; }
+  .icon-svg { height: 2.6rem; width: auto; }
+  .icon-text { font-size: 1.8rem; line-height: 1; }
+  .hint { font-size: .85rem; color: #555; margin-left: .5rem; }
+  .edit-row { display: flex; flex-wrap: wrap; gap: .4rem; }
+  .pal-btn { height: 2.3rem; font-size: .95rem; padding: 0 .8rem; border: 1px solid #bbb; border-radius: 6px; background: #f7f7f7; cursor: pointer; }
+  .pal-btn:disabled { color: #aaa; cursor: default; }
+  .sel-row { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; margin-top: .5rem; padding: .45rem .6rem;
+    background: #fce8e6; border: 1px solid #f4b7b0; border-radius: 8px; }
+  .sel-row[hidden] { display: none; }
+  .sel-title { font-weight: bold; color: #b3261e; }
+  #sel-desc { margin-right: .4rem; }
+  .pal-btn.danger { color: #b3261e; border-color: #e6a39c; }
+  .score .is-preview, .score .is-preview * { fill: #1a73e8; stroke: #1a73e8; opacity: .45; }
+  .score .is-hover, .score .is-hover * { fill: #f28b82; stroke: #f28b82; }
+  .score .is-selected, .score .is-selected * { fill: #d93025; stroke: #d93025; }
+  .score .ghost { pointer-events: none; }
+  .score .ghost > g, .score .ghost > ellipse, .score .ghost > circle, .score .ghost > line { opacity: .45; }
+  .score .ghost g *, .score .ghost ellipse, .score .ghost circle { fill: #1a73e8; }
+  .score .ghost .ghost-ledger { stroke: #1a73e8; stroke-width: 1.2; }
+  .score .ghost > g.mark-remove, .score .ghost > g.mark-add { opacity: 1; }
+  .score .ghost .mark-add * { fill: #1a73e8; opacity: .7; }
+  .score .ghost .mark-remove * { fill: #d93025; opacity: .8; }
+  .score .ghost .mark-tie { fill: none !important; stroke-width: 2.2; }
+  .score .ghost .mark-add .mark-tie { stroke: #1a73e8; }
+  .score .ghost .mark-remove .mark-tie { stroke: #d93025; stroke-width: 3; }
+  .score .ghost .ghost-label.remove { fill: #b3261e; }
+  .score .ghost .ghost-label.deny { fill: #5f6368; }
+  .score .ghost .ghost-label { font-size: 13px; font-family: sans-serif; font-weight: bold; fill: #0b57d0;
+    paint-order: stroke; stroke: #fff; stroke-width: 3px; }
 </style>

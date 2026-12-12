@@ -1,0 +1,486 @@
+<script>
+/*
+ * クリック入力のための純粋関数（画面に依存しない）。ScoreLib（lib_score）を使う。
+ * どの関数も元の楽譜を変えず、新しい楽譜を返す。
+ * GAS の画面では Index.html で include('lib_input') として読み込む（lib_score の後）。
+ * テスト（Node.js）では script 要素の中身を取り出し、vm で実行して InputLib を取り出す。
+ * ※ GAS は script 要素の外の文字を HTML として扱い、比較の記号を書き換えてしまうので、必ず script 要素で囲む。
+ */
+var InputLib = (function () {
+  var STEPS = 'CDEFGAB';
+  var STEP_SEMITONES = [0, 2, 4, 5, 7, 9, 11];
+  var SHARP_NAMES = [['C', 0], ['C', 1], ['D', 0], ['D', 1], ['E', 0], ['F', 0], ['F', 1], ['G', 0], ['G', 1], ['A', 0], ['A', 1], ['B', 0]];
+  var FLAT_NAMES = [['C', 0], ['D', -1], ['D', 0], ['E', -1], ['E', 0], ['F', 0], ['G', -1], ['G', 0], ['A', -1], ['A', 0], ['B', -1], ['B', 0]];
+  // 五線の一番上の線（第5線）の音。音名×オクターブを「C0 からいくつ目の白鍵か」で表す
+  var TOP_LINE = { treble: 5 * 7 + 3, bass: 3 * 7 + 5 }; // F5, A3
+  // 第5線から下へ何段目（線と間を1つずつ数える）までクリックで入れられるか。加線3本の外側の間まで
+  var MIN_STEP = -7;
+  var MAX_STEP = 15;
+  var MIDI_MIN = 21; // A0
+  var MIDI_MAX = 108; // C8
+  var ACCIDENTAL_ALTER = { sharp: 1, flat: -1, natural: 0 };
+
+  function clone(obj) {
+    return JSON.parse(JSON.stringify(obj));
+  }
+
+  function ok(score, extra) {
+    var r = extra || {};
+    r.ok = true;
+    r.score = score;
+    return r;
+  }
+
+  function fail(message) {
+    return { ok: false, message: message };
+  }
+
+  // ---- 音の高さ ----
+
+  function pitchMidi(p) {
+    return 12 * (p.octave + 1) + STEP_SEMITONES[STEPS.indexOf(p.step)] + p.alter;
+  }
+
+  /** 音名の表示（例: F♯4）。 */
+  function pitchName(p) {
+    var acc = p.alter === 1 ? '♯' : p.alter === -1 ? '♭' : '';
+    return p.step + acc + p.octave;
+  }
+
+  function fromDiatonic(d, alter) {
+    var octave = Math.floor(d / 7);
+    return { step: STEPS[d - octave * 7], alter: alter, octave: octave, accidental: null };
+  }
+
+  function toDiatonic(p) {
+    return p.octave * 7 + STEPS.indexOf(p.step);
+  }
+
+  /** MIDI 番号から音名を決める（♭の調では♭、それ以外は♯で書く）。 */
+  function fromMidi(midi, keyFifths) {
+    var names = keyFifths < 0 ? FLAT_NAMES : SHARP_NAMES;
+    var pc = ((midi % 12) + 12) % 12;
+    var n = names[pc];
+    var octave = Math.floor(midi / 12) - 1;
+    return { step: n[0], alter: n[1], octave: octave, accidental: null };
+  }
+
+  /**
+   * 五線の上の y 座標から音の高さを求める。
+   * @param {number} y クリックした位置（五線と同じ座標）
+   * @param {number[]} lineYs 五線5本の y（上から順）
+   * @param {string} clef 'treble' | 'bass'
+   * @param {number} keyFifths 調号
+   * @param {(string|null)} accidental パレットで選んだ臨時記号（'sharp' | 'flat' | 'natural' | null）
+   * @return {(object|null)} pitch。加線3本分より外なら null
+   */
+  function pitchFromStaffY(y, lineYs, clef, keyFifths, accidental) {
+    var half = (lineYs[4] - lineYs[0]) / 8;
+    var steps = Math.round((y - lineYs[0]) / half);
+    if (steps < MIN_STEP || steps > MAX_STEP) return null;
+    var d = TOP_LINE[clef] - steps;
+    var step = STEPS[d - Math.floor(d / 7) * 7];
+    var alter = accidental ? ACCIDENTAL_ALTER[accidental] : ScoreLib.keyAlter(keyFifths, step);
+    return fromDiatonic(d, alter);
+  }
+
+  /**
+   * クリック位置から、段・小節を求める。
+   * @param {{x:number, y:number}} point
+   * @param {{lines: Array<{measureStart:number, bars:number[], staffs:{upper:number[], lower:number[]}}>}} layout
+   *   lines: 楽譜の行ごとに、最初の小節番号、小節線の x（左から順。各小節の右端）、上段・下段の五線5本の y
+   * @return {(object|null)} { staff, measure, lineYs }。五線から遠いとき・最後の小節線より右のときは null
+   */
+  function locateClick(point, layout) {
+    var best = null;
+    layout.lines.forEach(function (line) {
+      ['upper', 'lower'].forEach(function (staff) {
+        var ys = line.staffs[staff];
+        if (!ys) return;
+        var half = (ys[4] - ys[0]) / 8;
+        var top = ys[0] + MIN_STEP * half - half / 2;
+        var bottom = ys[0] + MAX_STEP * half + half / 2;
+        if (point.y < top || point.y > bottom) return;
+        var dist = Math.abs(point.y - (ys[0] + ys[4]) / 2);
+        if (!best || dist < best.dist) best = { dist: dist, line: line, staff: staff, lineYs: ys };
+      });
+    });
+    if (!best) return null;
+    var bars = best.line.bars;
+    for (var i = 0; i < bars.length; i++) {
+      if (point.x <= bars[i]) {
+        return { staff: best.staff, measure: best.line.measureStart + i, lineYs: best.lineYs };
+      }
+    }
+    return null;
+  }
+
+  // ---- 画面の表示を助ける計算 ----
+
+  var SOLFEGE = { C: 'ド', D: 'レ', E: 'ミ', F: 'ファ', G: 'ソ', A: 'ラ', B: 'シ' };
+
+  /** 音名の表示（例: 「ファ♯（F♯4）」）。 */
+  function pitchLabel(p) {
+    var acc = p.alter === 1 ? '♯' : p.alter === -1 ? '♭' : '';
+    return SOLFEGE[p.step] + acc + '（' + pitchName(p) + '）';
+  }
+
+  /**
+   * マウスの x が、小節の中のどの音符の間か（入れる位置の番号）。
+   * @param {number[]} centers 小節の中の音符の中心 x（左から順）
+   * @param {number} x
+   */
+  function insertionIndex(centers, x) {
+    var i = 0;
+    while (i < centers.length && centers[i] < x) i++;
+    return i;
+  }
+
+  /** 五線の第5線から steps 段下の y（線と間を1段と数える）。 */
+  function staffStepY(steps, lineYs) {
+    return lineYs[0] + steps * (lineYs[4] - lineYs[0]) / 8;
+  }
+
+  /** その高さに音を書くのに要る加線（第5線から何段下かの列）。五線の中なら空。 */
+  function ledgerSteps(steps) {
+    var out = [];
+    var s;
+    for (s = -2; s >= steps; s -= 2) out.push(s);
+    for (s = 10; s <= steps; s += 2) out.push(s);
+    return out;
+  }
+
+  /** y を一番近い線・間に合わせたときの段（第5線から何段下か）。 */
+  function stepsFromY(y, lineYs) {
+    return Math.round((y - lineYs[0]) / ((lineYs[4] - lineYs[0]) / 8));
+  }
+
+  // ---- 楽譜の編集 ----
+
+  function emptyMeasure() {
+    return { upper: [], lower: [], chords: [] };
+  }
+
+  function fill(events) {
+    return events.reduce(function (sum, ev) { return sum + ScoreLib.eventUnits(ev); }, 0);
+  }
+
+  /** 楽譜の中で使っていない id。 */
+  function newId(score) {
+    var max = 0;
+    score.measures.forEach(function (m) {
+      ['upper', 'lower'].forEach(function (staff) {
+        m[staff].forEach(function (ev) {
+          var n = /^e(\d+)$/.exec(ev.id);
+          if (n) max = Math.max(max, Number(n[1]));
+        });
+      });
+    });
+    return 'e' + (max + 1);
+  }
+
+  /** id の音符の場所。見つからなければ null。 */
+  function findEvent(score, id) {
+    for (var m = 0; m < score.measures.length; m++) {
+      var staffs = ['upper', 'lower'];
+      for (var s = 0; s < 2; s++) {
+        var events = score.measures[m][staffs[s]];
+        for (var i = 0; i < events.length; i++) {
+          if (events[i].id === id) return { staff: staffs[s], measure: m, index: i, event: events[i] };
+        }
+      }
+    }
+    return null;
+  }
+
+  /** 最後の小節が（どちらかの段で）埋まっていたら、空の小節を足す。 */
+  function growIfLastFull(score) {
+    var last = score.measures[score.measures.length - 1];
+    var cap = ScoreLib.measureUnits(score.settings);
+    if (fill(last.upper) >= cap || fill(last.lower) >= cap) score.measures.push(emptyMeasure());
+  }
+
+  /**
+   * 段・小節・小節内の位置を指定して音符（休符）を入れる。小節の残りに入らなければ次の小節の先頭に入れる。
+   * @param {object} score
+   * @param {{staff:string, measure:number, index:number}} place 入れる場所
+   * @param {{type:string, duration:string, dots:number, pitches?:object[], tieToNext?:boolean}} spec
+   * @return {object} { ok, score, id, at: 実際に入った場所 } または { ok:false, message }
+   */
+  function insertEvent(score, place, spec) {
+    var next = clone(score);
+    var cap = ScoreLib.measureUnits(next.settings);
+    var ev = { id: newId(next), type: spec.type, duration: spec.duration, dots: spec.dots ? 1 : 0 };
+    if (spec.type === 'note') {
+      ev.pitches = clone(spec.pitches);
+      ev.tieToNext = !!spec.tieToNext;
+    }
+    var units = ScoreLib.eventUnits(ev);
+    if (units > cap) return fail('この長さの音は1小節に入りません。短い音を選んでください。');
+    var m = place.measure;
+    var index = place.index;
+    if (fill(next.measures[m][place.staff]) + units > cap) {
+      m += 1;
+      index = 0;
+      if (m >= next.measures.length) next.measures.push(emptyMeasure());
+      if (fill(next.measures[m][place.staff]) + units > cap) {
+        return fail('この小節には入りません。音を消すか、小節を追加してください。');
+      }
+    }
+    next.measures[m][place.staff].splice(index, 0, ev);
+    growIfLastFull(next);
+    normalizeAccidentals(next);
+    return ok(next, { id: ev.id, at: { staff: place.staff, measure: m, index: index } });
+  }
+
+  /** 音符を消す（後ろの音が詰まる）。 */
+  function deleteEvent(score, id) {
+    var next = clone(score);
+    var at = findEvent(next, id);
+    if (!at) return fail('消す音が見つかりません。');
+    next.measures[at.measure][at.staff].splice(at.index, 1);
+    normalizeAccidentals(next);
+    return ok(next);
+  }
+
+  /**
+   * 音符の長さ・付点を変える。小節からあふれるときは変えない。
+   * @param {{duration?:string, dots?:number}} patch
+   */
+  function changeLength(score, id, patch) {
+    var next = clone(score);
+    var at = findEvent(next, id);
+    if (!at) return fail('音が見つかりません。');
+    var ev = at.event;
+    var before = ScoreLib.eventUnits(ev);
+    if ('duration' in patch) ev.duration = patch.duration;
+    if ('dots' in patch) ev.dots = patch.dots ? 1 : 0;
+    var events = next.measures[at.measure][at.staff];
+    if (fill(events) > ScoreLib.measureUnits(next.settings) && ScoreLib.eventUnits(ev) > before) {
+      return fail('小節からあふれるので、この長さにはできません。');
+    }
+    growIfLastFull(next);
+    return ok(next);
+  }
+
+  /** タイの入/切を切り替える（音符だけ）。 */
+  function toggleTie(score, id) {
+    var next = clone(score);
+    var at = findEvent(next, id);
+    if (!at || at.event.type !== 'note') return fail('タイは音符にだけ付けられます。');
+    at.event.tieToNext = !at.event.tieToNext;
+    return ok(next);
+  }
+
+  /** 臨時記号を付ける（和音ならすべての音に）。 */
+  function setAccidental(score, id, accidental) {
+    var next = clone(score);
+    var at = findEvent(next, id);
+    if (!at || at.event.type !== 'note') return fail('臨時記号は音符にだけ付けられます。');
+    at.event.pitches.forEach(function (p) { p.alter = ACCIDENTAL_ALTER[accidental]; });
+    sortPitches(at.event);
+    normalizeAccidentals(next);
+    return ok(next);
+  }
+
+  /** 次の音符・休符（同じ段。小節をまたぐ）。なければ null。 */
+  function nextEvent(score, id) {
+    var at = findEvent(score, id);
+    if (!at) return null;
+    var events = score.measures[at.measure][at.staff];
+    if (at.index + 1 < events.length) return events[at.index + 1];
+    for (var m = at.measure + 1; m < score.measures.length; m++) {
+      var evs = score.measures[m][at.staff];
+      if (evs.length) return evs[0];
+    }
+    return null;
+  }
+
+  /** タイでつなげるか（次の音が、同じ高さを1つでも含む音符のときだけ）。 */
+  function canTie(score, id) {
+    var at = findEvent(score, id);
+    var next = nextEvent(score, id);
+    if (!at || at.event.type !== 'note' || !next || next.type !== 'note') return false;
+    var mine = at.event.pitches.map(pitchMidi);
+    return next.pitches.some(function (p) { return mine.indexOf(pitchMidi(p)) >= 0; });
+  }
+
+  /** タイを付ける／消す。付けるのは canTie のときだけ。 */
+  function setTie(score, id, on) {
+    if (on && !canTie(score, id)) return fail('次の音が同じ高さのときだけタイでつなげます。');
+    var next = clone(score);
+    var at = findEvent(next, id);
+    if (!at || at.event.type !== 'note') return fail('タイは音符にだけ付けられます。');
+    at.event.tieToNext = !!on;
+    return ok(next);
+  }
+
+  /** 付点を付ける／消す（小節からあふれるときは付けない）。 */
+  function setDots(score, id, dots) {
+    return changeLength(score, id, { dots: dots ? 1 : 0 });
+  }
+
+  /**
+   * 和音の中の1つの音に臨時記号を付ける。acc が null なら調号どおりの高さに戻す。
+   * @param {number} pitchIndex 和音の中の位置（低い方から 0〜）
+   * @param {(string|null)} acc 'sharp' | 'flat' | 'natural' | null
+   */
+  function setAccidentalAt(score, id, pitchIndex, acc) {
+    var next = clone(score);
+    var at = findEvent(next, id);
+    if (!at || at.event.type !== 'note') return fail('臨時記号は音符にだけ付けられます。');
+    var p = at.event.pitches[pitchIndex];
+    if (!p) return fail('音が見つかりません。');
+    p.alter = acc ? ACCIDENTAL_ALTER[acc] : ScoreLib.keyAlter(next.settings.keyFifths, p.step);
+    var n = pitchMidi(p);
+    var dup = at.event.pitches.some(function (q, i) { return i !== pitchIndex && pitchMidi(q) === n; });
+    if (dup) return fail('和音の中に同じ高さの音ができてしまうので、付けられません。');
+    sortPitches(at.event);
+    normalizeAccidentals(next);
+    return ok(next);
+  }
+
+  /** 音の高さが、五線の第5線から何段下か（線と間を1段と数える）。 */
+  function stepsForPitch(p, clef) {
+    return TOP_LINE[clef] - toDiatonic(p);
+  }
+
+  /** 臨時記号を消して、調号どおりの高さに戻す（和音ならすべての音）。 */
+  function clearAccidental(score, id) {
+    var next = clone(score);
+    var at = findEvent(next, id);
+    if (!at || at.event.type !== 'note') return fail('臨時記号は音符にだけ付いています。');
+    var keyFifths = next.settings.keyFifths;
+    at.event.pitches.forEach(function (p) { p.alter = ScoreLib.keyAlter(keyFifths, p.step); });
+    // 同じ高さの音が重なったら1つにする
+    var seen = {};
+    at.event.pitches = at.event.pitches.filter(function (p) {
+      var k = pitchMidi(p);
+      if (seen[k]) return false;
+      seen[k] = true;
+      return true;
+    });
+    sortPitches(at.event);
+    normalizeAccidentals(next);
+    return ok(next);
+  }
+
+  function sortPitches(ev) {
+    ev.pitches.sort(function (a, b) { return pitchMidi(a) - pitchMidi(b); });
+  }
+
+  /**
+   * 音の高さを上下する（和音はまとめて）。
+   * @param {number} direction +1（上）または −1（下）
+   * @param {boolean} semitone true なら半音、false なら音階上で1つ（調号に従う）
+   */
+  function movePitch(score, id, direction, semitone) {
+    var next = clone(score);
+    var at = findEvent(next, id);
+    if (!at || at.event.type !== 'note') return fail('高さを変えられるのは音符だけです。');
+    var keyFifths = next.settings.keyFifths;
+    var moved = at.event.pitches.map(function (p) {
+      if (semitone) return fromMidi(pitchMidi(p) + direction, keyFifths);
+      var d = toDiatonic(p) + direction;
+      var q = fromDiatonic(d, 0);
+      q.alter = ScoreLib.keyAlter(keyFifths, q.step);
+      return q;
+    });
+    var outOfRange = moved.some(function (p) { var n = pitchMidi(p); return n < MIDI_MIN || n > MIDI_MAX; });
+    if (outOfRange) return fail('ピアノの鍵盤（A0〜C8）の外には動かせません。');
+    at.event.pitches = moved;
+    sortPitches(at.event);
+    normalizeAccidentals(next);
+    return ok(next);
+  }
+
+  /** 和音に音を重ねる（同じ高さの音は重ねない）。 */
+  function addPitch(score, id, pitch) {
+    var next = clone(score);
+    var at = findEvent(next, id);
+    if (!at || at.event.type !== 'note') return fail('和音にできるのは音符だけです。');
+    var n = pitchMidi(pitch);
+    if (at.event.pitches.some(function (p) { return pitchMidi(p) === n; })) {
+      return fail('その音はもう入っています。');
+    }
+    at.event.pitches.push(clone(pitch));
+    sortPitches(at.event);
+    normalizeAccidentals(next);
+    return ok(next);
+  }
+
+  /** 小節を measure の後ろに足す。 */
+  function addMeasureAfter(score, measure) {
+    var next = clone(score);
+    next.measures.splice(measure + 1, 0, emptyMeasure());
+    return ok(next);
+  }
+
+  /** 小節を消す（最後の1小節は消さない）。 */
+  function deleteMeasure(score, measure) {
+    if (score.measures.length <= 1) return fail('最後の1小節は消せません。');
+    var next = clone(score);
+    next.measures.splice(measure, 1);
+    normalizeAccidentals(next);
+    return ok(next);
+  }
+
+  /**
+   * 臨時記号の表示（accidental）を付け直す。小節ごと・段ごとに、調号とその小節で前に出た臨時記号を見て、
+   * 実際の音（alter）と違うときだけ付ける（ABC では臨時記号が小節の終わりまで続くため）。楽譜をそのまま書き換える。
+   */
+  function normalizeAccidentals(score) {
+    var keyFifths = score.settings.keyFifths;
+    score.measures.forEach(function (m) {
+      ['upper', 'lower'].forEach(function (staff) {
+        var state = {};
+        m[staff].forEach(function (ev) {
+          if (ev.type !== 'note') return;
+          ev.pitches.forEach(function (p) {
+            var key = p.step + p.octave;
+            var current = key in state ? state[key] : ScoreLib.keyAlter(keyFifths, p.step);
+            if (p.alter === current) {
+              p.accidental = null;
+            } else {
+              p.accidental = p.alter === 1 ? 'sharp' : p.alter === -1 ? 'flat' : 'natural';
+              state[key] = p.alter;
+            }
+          });
+        });
+      });
+    });
+    return score;
+  }
+
+  return {
+    pitchFromStaffY: pitchFromStaffY,
+    locateClick: locateClick,
+    pitchName: pitchName,
+    pitchLabel: pitchLabel,
+    insertionIndex: insertionIndex,
+    staffStepY: staffStepY,
+    ledgerSteps: ledgerSteps,
+    stepsFromY: stepsFromY,
+    pitchMidi: pitchMidi,
+    findEvent: findEvent,
+    insertEvent: insertEvent,
+    deleteEvent: deleteEvent,
+    changeLength: changeLength,
+    toggleTie: toggleTie,
+    setAccidental: setAccidental,
+    clearAccidental: clearAccidental,
+    nextEvent: nextEvent,
+    canTie: canTie,
+    setTie: setTie,
+    setDots: setDots,
+    setAccidentalAt: setAccidentalAt,
+    stepsForPitch: stepsForPitch,
+    movePitch: movePitch,
+    addPitch: addPitch,
+    addMeasureAfter: addMeasureAfter,
+    deleteMeasure: deleteMeasure,
+    normalizeAccidentals: normalizeAccidentals,
+    measureFill: fill
+  };
+})();
+</script>

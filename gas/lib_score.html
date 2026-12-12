@@ -126,27 +126,36 @@ var ScoreLib = (function () {
   }
 
   /**
-   * 1段・1小節分を ABC にする。拍が足りない分は表示だけ休符で埋める。
+   * 1段・1小節分を ABC の部品の列にする。拍が足りない分は表示だけ休符で埋める（filler: true）。
    * 空の小節は、1小節ちょうどの長さの休符1つにする（abcjs はどの拍子でも小節の真ん中の全休符で描く）。
+   * @return {Array<{text:string, id:(string|null), index:number, filler:boolean}>}
    */
-  function measureToAbc(events, settings) {
-    if (events.length === 0) return 'z' + abcLength(measureUnits(settings));
-    var parts = [];
+  function measureTokens(events, settings) {
+    if (events.length === 0) {
+      return [{ text: 'z' + abcLength(measureUnits(settings)), id: null, index: 0, filler: true }];
+    }
+    var tokens = [];
     var used = 0;
-    events.forEach(function (ev) {
+    events.forEach(function (ev, i) {
       var units = eventUnits(ev);
       used += units;
+      var text;
       if (ev.type === 'rest') {
-        parts.push('z' + abcLength(units));
-        return;
+        text = 'z' + abcLength(units);
+      } else {
+        var pitches = ev.pitches.map(pitchToAbc);
+        var body = pitches.length > 1 ? '[' + pitches.join('') + ']' : pitches[0];
+        text = body + abcLength(units) + (ev.tieToNext ? '-' : '');
       }
-      var pitches = ev.pitches.map(pitchToAbc);
-      var body = pitches.length > 1 ? '[' + pitches.join('') + ']' : pitches[0];
-      parts.push(body + abcLength(units) + (ev.tieToNext ? '-' : ''));
+      tokens.push({ text: text, id: ev.id, index: i, filler: false });
     });
     var remain = measureUnits(settings) - used;
-    if (remain > 0) parts = parts.concat(restsFor(remain));
-    return parts.join(' ');
+    if (remain > 0) {
+      restsFor(remain).forEach(function (r) {
+        tokens.push({ text: r, id: null, index: events.length, filler: true });
+      });
+    }
+    return tokens;
   }
 
   /** ABC のヘッダーで表示が壊れる文字を置き換える。 */
@@ -155,15 +164,17 @@ var ScoreLib = (function () {
   }
 
   var MEASURES_PER_LINE = 4;
+  var STAFF_VOICES = [['upper', 'RH'], ['lower', 'LH']];
 
   /**
-   * 楽譜データを ABC 記法にする（abcjs で表示するため）。
+   * 楽譜データを ABC 記法にし、ABC の中のどの文字範囲がどの音符かの表も返す。
+   * 表の1件: { start, end, staff: 'upper'|'lower', measure: 楽譜全体の小節番号(0〜), index: 小節内の位置, id: 音符のid（表示だけの休符は null）, filler }
    * @param {object} score ScoreData
-   * @return {string}
+   * @return {{abc:string, map:Array<object>}}
    */
-  function scoreToAbc(score) {
+  function scoreToAbcWithMap(score) {
     var s = score.settings;
-    var lines = [
+    var header = [
       'X:1',
       'T:' + abcSafeText(score.title),
       'M:' + s.beats + '/' + s.beatType,
@@ -175,15 +186,44 @@ var ScoreLib = (function () {
       'V:LH clef=' + s.clefs.lower,
       'K:' + KEYS[String(s.keyFifths)][0]
     ];
+    var abc = header.join('\n') + '\n';
+    var map = [];
     var ms = score.measures;
     for (var start = 0; start < ms.length; start += MEASURES_PER_LINE) {
       var chunk = ms.slice(start, start + MEASURES_PER_LINE);
       var isLast = start + MEASURES_PER_LINE >= ms.length;
-      var end = isLast ? ' |]' : ' |';
-      lines.push('[V:RH] ' + chunk.map(function (m) { return measureToAbc(m.upper, s); }).join(' | ') + end);
-      lines.push('[V:LH] ' + chunk.map(function (m) { return measureToAbc(m.lower, s); }).join(' | ') + end);
+      STAFF_VOICES.forEach(function (sv) {
+        abc += '[V:' + sv[1] + '] ';
+        chunk.forEach(function (m, ci) {
+          if (ci > 0) abc += ' | ';
+          measureTokens(m[sv[0]], s).forEach(function (t, ti) {
+            if (ti > 0) abc += ' ';
+            map.push({ start: abc.length, end: abc.length + t.text.length, staff: sv[0], measure: start + ci, index: t.index, id: t.id, filler: t.filler });
+            abc += t.text;
+          });
+        });
+        abc += (isLast ? ' |]' : ' |') + '\n';
+      });
     }
-    return lines.join('\n') + '\n';
+    return { abc: abc, map: map };
+  }
+
+  /**
+   * 楽譜データを ABC 記法にする（abcjs で表示するため）。
+   * @param {object} score ScoreData
+   * @return {string}
+   */
+  function scoreToAbc(score) {
+    return scoreToAbcWithMap(score).abc;
+  }
+
+  /** 調号で ♯・♭ が付く音の alter（例: keyFifths=1 の F → 1）。 */
+  function keyAlter(fifths, step) {
+    var sharps = 'FCGDAEB';
+    var i = sharps.indexOf(step);
+    if (fifths > 0) return i < fifths ? 1 : 0;
+    if (fifths < 0) return (6 - i) < -fifths ? -1 : 0;
+    return 0;
   }
 
   return {
@@ -191,7 +231,11 @@ var ScoreLib = (function () {
     applySettings: applySettings,
     keyLabel: keyLabel,
     scoreToAbc: scoreToAbc,
-    measureUnits: measureUnits
+    scoreToAbcWithMap: scoreToAbcWithMap,
+    measureUnits: measureUnits,
+    eventUnits: eventUnits,
+    keyAlter: keyAlter,
+    MEASURES_PER_LINE: MEASURES_PER_LINE
   };
 })();
 </script>

@@ -1,11 +1,37 @@
 <script>
   /*
-   * 楽譜エディタの画面（ステップ4：設定パネルと大譜表の表示）。
+   * 楽譜エディタの画面（ステップ4：設定パネルと大譜表の表示、ステップ5：パレットとクリック入力）。
    * 楽譜の中身は score（ScoreData）1つだけが正。表示は毎回 score から ABC を作り直して abcjs で描く。
+   * 五線の上にマウスを乗せると、入る位置と高さを半透明の音符（ゴースト）で示し、クリックでそこに入れる。
    */
   (function () {
     var PRESET_TIMES = ['2/4', '3/4', '4/4', '6/8'];
+    var HISTORY_LIMIT = 100;
+    var DURATIONS = ['w', 'h', 'q', '8', '16'];
+    var DURATION_NAMES = { w: '全', h: '2分', q: '4分', '8': '8分', '16': '16分' };
+    var ACCIDENTAL_NAMES = { sharp: '♯', flat: '♭', natural: '♮' };
+    var MARK_NAMES = { dot: '付点', tie: 'タイ', sharp: 'シャープ（♯）', flat: 'フラット（♭）', natural: 'ナチュラル（♮）' };
+    var ACCIDENTAL_ALTER = { sharp: 1, flat: -1, natural: 0 };
+    var STAFF_NAMES = { upper: '上段', lower: '下段' };
+    var SVG_NS = 'http://www.w3.org/2000/svg';
+    var HIT_PAD_X = 8;
+    var HIT_PAD_Y = 6;
+
     var score = null;
+    var undoStack = [];
+    var redoStack = [];
+    var lastAction = null; // 曲名の入力をまとめて1回の「元に戻す」にするため
+
+    // 置くものの状態
+    // active が false のときは何も置かない（音符を選ぶだけ）
+    // mode: 'place'（音符・休符を置く）| 'mark'（記号を付け外しする）| null（何もしない。音符を選ぶだけ）
+    var input = { mode: 'place', duration: 'q', rest: false, dots: 0, mark: null, chord: false };
+    var selectedId = null;
+    var lastMeasure = 0; // 小節の追加・削除の対象（最後にクリックした小節）
+
+    // 描画結果
+    var elementsById = {}; // 今描いている楽譜の、音符 id → SVG 要素
+    var glyphs = null; // 記号の形（abcjs で描いたもの。パレットの絵に使う）
 
     function $(id) { return document.getElementById(id); }
 
@@ -14,17 +40,66 @@
       $('editor-status').className = 'status' + (isError ? ' error' : '');
     }
 
-    if (typeof ScoreLib === 'undefined' || typeof ABCJS === 'undefined') {
+    if (typeof ScoreLib === 'undefined' || typeof InputLib === 'undefined' || typeof ABCJS === 'undefined') {
       setStatus(typeof ABCJS === 'undefined'
         ? '楽譜を表示する部品（abcjs）を読み込めませんでした。インターネットにつながっているか確かめて、ページを読み込み直してください。'
         : '画面の読み込みに失敗しました。ページを読み込み直してください。', true);
       return;
     }
 
-    /** 設定パネルの表示を score に合わせる。 */
+    // ---- 楽譜の変更と、元に戻す・やり直し ----
+
+    /** 楽譜を新しいものにして描き直す（元に戻せるように前の楽譜を覚えておく）。 */
+    function commit(next, action) {
+      if (!(action && action === lastAction)) {
+        undoStack.push(JSON.stringify(score));
+        if (undoStack.length > HISTORY_LIMIT) undoStack.shift();
+      }
+      redoStack = [];
+      lastAction = action || null;
+      score = next;
+      afterChange();
+    }
+
+    function undo() {
+      if (!undoStack.length) { setStatus('これ以上は元に戻せません。'); return; }
+      redoStack.push(JSON.stringify(score));
+      score = JSON.parse(undoStack.pop());
+      lastAction = null;
+      afterChange();
+      setStatus('元に戻しました。');
+    }
+
+    function redo() {
+      if (!redoStack.length) { setStatus('やり直せる操作がありません。'); return; }
+      undoStack.push(JSON.stringify(score));
+      score = JSON.parse(redoStack.pop());
+      lastAction = null;
+      afterChange();
+      setStatus('やり直しました。');
+    }
+
+    function afterChange() {
+      if (selectedId && !InputLib.findEvent(score, selectedId)) selectedId = null;
+      lastMeasure = Math.min(lastMeasure, score.measures.length - 1);
+      syncPanel();
+      syncPalette();
+      render();
+    }
+
+    /** InputLib の結果を反映する。失敗なら理由を出して何もしない。 */
+    function apply(result, message) {
+      if (!result.ok) { setStatus(result.message, true); return false; }
+      commit(result.score);
+      if (message) setStatus(message);
+      return true;
+    }
+
+    // ---- 設定パネル ----
+
     function syncPanel() {
       var s = score.settings;
-      $('set-title').value = score.title;
+      if (document.activeElement !== $('set-title')) $('set-title').value = score.title;
       $('set-clef-upper').value = s.clefs.upper;
       $('set-clef-lower').value = s.clefs.lower;
       var time = s.beats + '/' + s.beatType;
@@ -37,28 +112,748 @@
       $('set-tempo').value = s.tempo;
     }
 
-    /** score から楽譜を描き直す。 */
+    function updateSettings(patch) {
+      var next = ScoreLib.applySettings(score, patch);
+      if ('keyFifths' in patch) InputLib.normalizeAccidentals(next);
+      commit(next, 'title' in patch ? 'title' : null);
+    }
+
+    // ---- パレット ----
+
+    function selectedEvent() {
+      return selectedId ? InputLib.findEvent(score, selectedId) : null;
+    }
+
+    function toolName() {
+      if (input.mode === 'mark') return MARK_NAMES[input.mark] + '（音符に乗せてクリックで付ける・消す）';
+      if (input.mode !== 'place') return 'なし（音符を選ぶだけ）';
+      var name = (input.dots ? '付点' : '') + DURATION_NAMES[input.duration] + (input.rest ? '休符' : '音符');
+      return name + (!input.rest && input.chord ? '（和音に追加）' : '');
+    }
+
+    function syncPalette() {
+      var sel = selectedEvent();
+      var placing = input.mode === 'place';
+      Array.prototype.forEach.call(document.querySelectorAll('[data-duration]'), function (b) {
+        b.classList.toggle('on', placing && b.getAttribute('data-duration') === input.duration && (b.getAttribute('data-rest') === '1') === input.rest);
+      });
+      Array.prototype.forEach.call(document.querySelectorAll('[data-mark]'), function (b) {
+        b.classList.toggle('on', input.mode === 'mark' && b.getAttribute('data-mark') === input.mark);
+      });
+      Array.prototype.forEach.call(document.querySelectorAll('.pal-place-dot'), function (b) {
+        b.classList.toggle('on', !!input.dots);
+      });
+      $('pal-chord').classList.toggle('on', input.chord);
+      $('current-tool').textContent = toolName();
+      $('btn-undo').disabled = !undoStack.length;
+      $('btn-redo').disabled = !redoStack.length;
+      syncSelectionRow(sel);
+    }
+
+    /** 「選んだ音」の行（付いているものだけ消すボタンを押せる）。 */
+    function syncSelectionRow(sel) {
+      $('sel-row').hidden = !sel;
+      if (!sel) return;
+      var ev = sel.event;
+      var isNote = ev.type === 'note';
+      var what = isNote ? ev.pitches.map(InputLib.pitchLabel).join('・') + '　' : '';
+      $('sel-desc').textContent = STAFF_NAMES[sel.staff] + ' ' + (sel.measure + 1) + '小節目：' + what +
+        (ev.dots ? '付点' : '') + DURATION_NAMES[ev.duration] + (isNote ? '音符' : '休符') + (ev.tieToNext ? '（タイ）' : '');
+      $('sel-dot').disabled = !ev.dots;
+      $('sel-tie').disabled = !(isNote && ev.tieToNext);
+      $('sel-acc').disabled = !(isNote && ev.pitches.some(function (p) { return p.alter !== ScoreLib.keyAlter(score.settings.keyFifths, p.step); }));
+      $('sel-up').disabled = !isNote;
+      $('sel-down').disabled = !isNote;
+    }
+
+    function showTab(name) {
+      Array.prototype.forEach.call(document.querySelectorAll('[data-tab]'), function (t) {
+        t.classList.toggle('on', t.getAttribute('data-tab') === name);
+        t.setAttribute('aria-selected', t.getAttribute('data-tab') === name ? 'true' : 'false');
+      });
+      Array.prototype.forEach.call(document.querySelectorAll('[data-panel]'), function (p) {
+        p.hidden = p.getAttribute('data-panel') !== name;
+      });
+    }
+
+    function onDuration(duration, rest) {
+      var sel = selectedEvent();
+      if (sel) {
+        if ((sel.event.type === 'rest') !== rest) {
+          setStatus(rest ? '音符を休符に変えるときは、音符を消してから休符を置いてください。' : '休符を音符に変えるときは、休符を消してから音符を置いてください。', true);
+          return;
+        }
+        apply(InputLib.changeLength(score, selectedId, { duration: duration }), DURATION_NAMES[duration] + (rest ? '休符' : '音符') + 'にしました。');
+        return;
+      }
+      // 選んでいるボタンをもう一度押すと、選択を外す（何も置かない）
+      if (input.mode === 'place' && input.duration === duration && input.rest === rest) {
+        clearTool();
+        return;
+      }
+      input.mode = 'place';
+      input.duration = duration;
+      input.rest = rest;
+      syncPalette();
+      showBase();
+      setStatus(toolName() + 'を置きます。五線の上にマウスを乗せると、入る場所に薄く表示されます。');
+    }
+
+    function onMark(mark) {
+      if (selectedId) { selectedId = null; render(); }
+      if (input.mode === 'mark' && input.mark === mark) {
+        clearTool();
+        return;
+      }
+      input.mode = 'mark';
+      input.mark = mark;
+      syncPalette();
+      showBase();
+      setStatus(MARK_NAMES[mark] + '：音符にマウスを乗せると、付く場所が薄く出ます（付いているときは赤）。クリックで付けたり消したりできます。');
+    }
+
+    function clearTool() {
+      input.mode = null;
+      syncPalette();
+      showBase();
+      setStatus('道具の選択を外しました。音符をクリックすると、その音を選べます。');
+    }
+
+    function onPlaceDot(rest) {
+      if (input.mode !== 'place') {
+        // 記号の道具などを選んでいたときは、このタブの音符（休符）を置く状態にする
+        if (selectedId) { selectedId = null; render(); }
+        input.mode = 'place';
+        input.rest = rest;
+        input.dots = 1;
+        syncPalette();
+        showBase();
+        setStatus(toolName() + 'を置きます。五線の上にマウスを乗せると、入る場所に薄く表示されます。');
+        return;
+      }
+      input.dots = input.dots ? 0 : 1;
+      syncPalette();
+      setStatus(input.dots ? 'これから置く音を付点にします。' : '付点にするのをやめました。');
+    }
+
+    // ---- 記号の形（abcjs で描いたものを複製して使う） ----
+
+    function unionBox(nodes) {
+      var box = null;
+      nodes.forEach(function (n) {
+        if (!n || !n.getBBox) return;
+        var b = n.getBBox();
+        if (!box) { box = { x1: b.x, y1: b.y, x2: b.x + b.width, y2: b.y + b.height }; return; }
+        box.x1 = Math.min(box.x1, b.x); box.y1 = Math.min(box.y1, b.y);
+        box.x2 = Math.max(box.x2, b.x + b.width); box.y2 = Math.max(box.y2, b.y + b.height);
+      });
+      return box;
+    }
+
+    /**
+     * 画面に出さない場所で記号を描き、形を覚える。
+     * notes.up / notes.down: 符尾が上・下の音符（長さごと）、rests: 休符（長さごと）。
+     * それぞれ { nodes: 複製元の SVG 要素, box, headX, headY: 符頭の中心 }。
+     */
+    function buildGlyphs() {
+      var holder = document.createElement('div');
+      holder.style.cssText = 'position:absolute;left:-10000px;top:0;width:900px;visibility:hidden;';
+      document.body.appendChild(holder);
+      var abc = 'X:1\nL:1/16\nK:C clef=treble\n' +
+        'E16 E8 E4 E2 E c16 c8 c4 c2 c z16 z8 z4 z2 z\n';
+      var units = { w: 16, h: 8, q: 4, '8': 2, '16': 1 };
+      var visual = ABCJS.renderAbc(holder, abc, { add_classes: true, staffwidth: 880 })[0];
+      var root = holder.querySelector('svg');
+      var lineYs = staffLineYs(root.querySelector('.abcjs-staff'));
+      var els = visual.lines[0].staff[0].voices[0].filter(function (el) { return el.el_type === 'note'; });
+      var out = { up: {}, down: {}, rests: {}, holder: holder };
+      els.forEach(function (el, i) {
+        var group = i < 5 ? 'up' : i < 10 ? 'down' : 'rests';
+        var dur = DURATIONS[i % 5];
+        var nodes = el.abselem.elemset.filter(function (n) { return n && n.getBBox; });
+        var box = unionBox(nodes);
+        var g = { nodes: nodes, box: box };
+        if (group !== 'rests') {
+          var head = nodes[0].querySelector('.abcjs-notehead') || null;
+          var hb = head ? head.getBBox() : null;
+          g.headX = hb ? hb.x + hb.width / 2 : (group === 'up' ? box.x1 + 4 : box.x1 + 4);
+          g.headY = InputLib.staffStepY(group === 'up' ? 8 : 3, lineYs); // E4 / C5
+        } else {
+          g.headX = (box.x1 + box.x2) / 2;
+          g.headY = (box.y1 + box.y2) / 2;
+        }
+        out[group][dur] = g;
+        if (units[dur] === undefined) throw new Error('unknown duration');
+      });
+      return out;
+    }
+
+    /** 覚えた形を複製した <g> を返す。 */
+    function cloneGlyph(g) {
+      var wrap = document.createElementNS(SVG_NS, 'g');
+      g.nodes.forEach(function (n) {
+        var c = n.cloneNode(true);
+        c.removeAttribute('data-id');
+        wrap.appendChild(c);
+      });
+      return wrap;
+    }
+
+    /** パレットのボタンに記号の絵を入れる。 */
+    function fillIcons() {
+      Array.prototype.forEach.call(document.querySelectorAll('[data-icon]'), function (span) {
+        var parts = span.getAttribute('data-icon').split(':');
+        var g = parts[0] === 'rest' ? glyphs.rests[parts[1]] : glyphs.up[parts[1]];
+        if (!g) return;
+        var pad = 3;
+        var b = g.box;
+        // 符頭の高さをそろえるため、高さは同じ範囲で切り出す
+        var top = parts[0] === 'rest' ? b.y1 - pad : g.headY - 30;
+        var height = parts[0] === 'rest' ? (b.y2 - b.y1) + pad * 2 : 38;
+        var svgEl = document.createElementNS(SVG_NS, 'svg');
+        svgEl.setAttribute('viewBox', (b.x1 - pad) + ' ' + top + ' ' + (b.x2 - b.x1 + pad * 2) + ' ' + height);
+        svgEl.setAttribute('class', 'icon-svg');
+        svgEl.appendChild(cloneGlyph(g));
+        // 全休符は線からぶら下がり、2分休符は線の上に乗る。見分けられるよう、その線を1本描く
+        if (parts[0] === 'rest' && (parts[1] === 'w' || parts[1] === 'h')) {
+          var ly = parts[1] === 'w' ? b.y1 : b.y2;
+          var line = document.createElementNS(SVG_NS, 'line');
+          line.setAttribute('x1', String(b.x1 - pad)); line.setAttribute('x2', String(b.x2 + pad));
+          line.setAttribute('y1', String(ly)); line.setAttribute('y2', String(ly));
+          line.setAttribute('stroke', '#000'); line.setAttribute('stroke-width', '1');
+          svgEl.appendChild(line);
+          svgEl.setAttribute('viewBox', (b.x1 - pad) + ' ' + (b.y1 - 8) + ' ' + (b.x2 - b.x1 + pad * 2) + ' ' + (b.y2 - b.y1 + 16));
+        }
+        span.appendChild(svgEl);
+      });
+    }
+
+    // ---- 描画 ----
+    // 画面には「元の楽譜（base）」か「音を入れた後の予告（preview）」のどちらかを描く。
+    // マウス位置の判定は、いつも元の楽譜を描いたときの位置（base）で行う（予告で音符がずれても判定がふらつかないように）。
+
+    var display = null; // 'base' | 'preview'
+    var previewKey = null;
+    var base = null; // { layout, notes: [{id, staff, measure, index, box}], measureNotes }
+
+    /** 楽譜を描き、描いた音符と楽譜データの対応を返す。 */
+    function draw(s) {
+      var res = ScoreLib.scoreToAbcWithMap(s);
+      var visual = ABCJS.renderAbc('score', res.abc, { add_classes: true, staffwidth: 900, responsive: 'resize' })[0];
+      return tagElements(visual, res.map);
+    }
+
+    /** 元の楽譜を描き、判定用の位置を覚える。 */
     function render() {
+      var tagged;
       try {
-        ABCJS.renderAbc('score', ScoreLib.scoreToAbc(score), {
-          responsive: 'resize',
-          add_classes: true,
-          staffwidth: 900
-        });
-        setStatus('');
+        tagged = draw(score);
       } catch (e) {
         setStatus('楽譜を表示できませんでした。ページを読み込み直してください。', true);
+        return;
+      }
+      elementsById = tagged.elementsById;
+      base = { layout: readLayout(), notes: tagged.notes, measureNotes: tagged.measureNotes };
+      display = 'base';
+      previewKey = null;
+      hoveredId = null;
+      drawSelection();
+      addGhostLayer();
+    }
+
+    function showBase() {
+      if (display !== 'base') render();
+      clearGhost();
+    }
+
+    /** 音を入れた後の楽譜を描き、入れた音を半透明にする。 */
+    function showPreview(plan, key) {
+      if (previewKey === key && display === 'preview') return;
+      var r = InputLib.insertEvent(score, { staff: plan.staff, measure: plan.measure, index: plan.index }, placeSpec(plan));
+      if (!r.ok) { showBase(); return; }
+      var tagged;
+      try {
+        tagged = draw(r.score);
+      } catch (e) {
+        showBase();
+        return;
+      }
+      elementsById = tagged.elementsById;
+      display = 'preview';
+      previewKey = key;
+      hoveredId = null;
+      addGhostLayer();
+      var nodes = elementsById[r.id] || [];
+      nodes.forEach(function (n) { n.classList.add('is-preview'); });
+      var box = unionBox(nodes);
+      if (box) {
+        var label = (input.rest ? toolName() : InputLib.pitchLabel(plan.pitch)) +
+          (r.at.measure !== plan.measure ? '（次の小節へ）' : '');
+        addText($('ghost'), box.x2 + 4, box.y1 - 4, label);
       }
     }
 
-    /** 設定を変えて描き直す。 */
-    function update(patch) {
-      score = ScoreLib.applySettings(score, patch);
-      syncPanel();
-      render();
+    /** 置くものの中身（InputLib.insertEvent に渡す形）。 */
+    function placeSpec(plan) {
+      var spec = { type: input.rest ? 'rest' : 'note', duration: input.duration, dots: input.dots };
+      if (!input.rest) {
+        spec.pitches = [plan.pitch];
+        spec.tieToNext = false;
+      }
+      return spec;
     }
 
-    // 調号の選択肢（♭7〜♯7）
+    /** 描いた SVG 要素に、楽譜データのどの音符かの印を付ける。 */
+    function tagElements(visual, map) {
+      var byStart = {};
+      map.forEach(function (m) { byStart[m.start] = m; });
+      var byId = {};
+      var notes = [];
+      var perMeasure = {};
+      visual.lines.forEach(function (line) {
+        if (!line.staff) return;
+        line.staff.forEach(function (staff) {
+          staff.voices.forEach(function (voice) {
+            voice.forEach(function (el) {
+              // abcjs は行の最初の音符だけ、直前の空白から数えることがあるので、範囲の中を探す
+              var m = null;
+              for (var c = el.startChar; c < el.endChar && !m; c++) m = byStart[c] || null;
+              if (!m || !el.abselem || !m.id) return;
+              var nodes = el.abselem.elemset.filter(function (n) { return n && n.getBBox; });
+              byId[m.id] = nodes;
+              var item = { id: m.id, staff: m.staff, measure: m.measure, index: m.index, box: unionBox(nodes) };
+              notes.push(item);
+              var key = m.staff + ':' + m.measure;
+              (perMeasure[key] = perMeasure[key] || []).push(item);
+            });
+          });
+        });
+      });
+      Object.keys(perMeasure).forEach(function (k) {
+        perMeasure[k].sort(function (a, b) { return a.index - b.index; });
+      });
+      return { elementsById: byId, notes: notes, measureNotes: perMeasure };
+    }
+
+    function svg() {
+      return document.querySelector('#score svg');
+    }
+
+    /** 画面の五線と小節線の位置を読む（行ごと）。 */
+    function readLayout() {
+      var root = svg();
+      var lines = [];
+      for (var l = 0; ; l++) {
+        var up = root.querySelector('.abcjs-staff.abcjs-l' + l + '.abcjs-v0');
+        if (!up) break;
+        var low = root.querySelector('.abcjs-staff.abcjs-l' + l + '.abcjs-v1');
+        var bars = Array.prototype.map.call(root.querySelectorAll('.abcjs-bar.abcjs-l' + l + '.abcjs-v0'), function (b) {
+          var bb = b.getBBox();
+          return bb.x + bb.width / 2;
+        }).sort(function (a, b) { return a - b; });
+        lines.push({
+          measureStart: l * ScoreLib.MEASURES_PER_LINE,
+          bars: bars,
+          staffs: { upper: staffLineYs(up), lower: low ? staffLineYs(low) : null }
+        });
+      }
+      return { lines: lines };
+    }
+
+    function staffLineYs(group) {
+      return Array.prototype.map.call(group.querySelectorAll('path'), function (p) {
+        var bb = p.getBBox();
+        return bb.y + bb.height / 2;
+      }).sort(function (a, b) { return a - b; }).slice(0, 5);
+    }
+
+    function drawSelection() {
+      if (!selectedId || !elementsById[selectedId]) return;
+      elementsById[selectedId].forEach(function (n) { n.classList.add('is-selected'); });
+    }
+
+    function addGhostLayer() {
+      var g = document.createElementNS(SVG_NS, 'g');
+      g.setAttribute('id', 'ghost');
+      g.setAttribute('class', 'ghost');
+      svg().appendChild(g);
+    }
+
+    // ---- マウスの位置から「何が起きるか」を決める（元の楽譜の位置で判定） ----
+
+    function toSvgPoint(evt) {
+      var root = svg();
+      var pt = root.createSVGPoint();
+      pt.x = evt.clientX;
+      pt.y = evt.clientY;
+      return pt.matrixTransform(root.getScreenCTM().inverse());
+    }
+
+    /** 音符の周りの少し広い範囲に入っている音符（一番近いもの）。 */
+    function hitNote(p) {
+      var best = null;
+      base.notes.forEach(function (n) {
+        var b = n.box;
+        if (!b) return;
+        var cx = (b.x1 + b.x2) / 2;
+        var halfW = Math.max((b.x2 - b.x1) / 2 + HIT_PAD_X, 11);
+        if (Math.abs(p.x - cx) > halfW || p.y < b.y1 - HIT_PAD_Y || p.y > b.y2 + HIT_PAD_Y) return;
+        var d = Math.abs(p.x - cx);
+        if (!best || d < best.d) best = { d: d, id: n.id };
+      });
+      return best ? best.id : null;
+    }
+
+    /**
+     * マウスの位置で、何が起きるかを決める。
+     * @return {object|null} { kind: 'select'|'place'|'chord', ... }
+     */
+    function planAt(evt) {
+      if (!svg() || !base) return null;
+      var p = toSvgPoint(evt);
+      var hitId = hitNote(p);
+      var loc = InputLib.locateClick(p, base.layout);
+      if (input.mode === 'mark') return markPlan(p, loc, hitId);
+      if (input.mode !== 'place') return hitId ? { kind: 'select', id: hitId } : null;
+
+      var chordMode = input.chord && !input.rest;
+      if (chordMode && loc) {
+        // 和音に追加：マウスの左右の位置にある音符（縦の列）に重ねる
+        var column = (base.measureNotes[loc.staff + ':' + loc.measure] || []).filter(function (n) {
+          return n.box && p.x >= n.box.x1 - HIT_PAD_X && p.x <= n.box.x2 + HIT_PAD_X;
+        })[0];
+        if (column) {
+          var at = InputLib.findEvent(score, column.id);
+          var cp = InputLib.pitchFromStaffY(p.y, loc.lineYs, score.settings.clefs[loc.staff], score.settings.keyFifths, null);
+          if (at && at.event.type === 'note' && cp) {
+            return {
+              kind: 'chord', id: column.id, staff: loc.staff, pitch: cp, lineYs: loc.lineYs,
+              steps: InputLib.stepsFromY(p.y, loc.lineYs), x: headCenterX(column.id, column.box)
+            };
+          }
+        }
+      }
+      if (hitId) return { kind: 'select', id: hitId };
+      if (!loc) return null;
+
+      var pitch = null;
+      if (!input.rest) {
+        pitch = InputLib.pitchFromStaffY(p.y, loc.lineYs, score.settings.clefs[loc.staff], score.settings.keyFifths, null);
+        if (!pitch) return null;
+      }
+      var notes = base.measureNotes[loc.staff + ':' + loc.measure] || [];
+      var centers = notes.map(function (n) { return (n.box.x1 + n.box.x2) / 2; });
+      return {
+        kind: 'place', staff: loc.staff, measure: loc.measure,
+        index: InputLib.insertionIndex(centers, p.x), pitch: pitch
+      };
+    }
+
+    // ---- 記号（付点・タイ・♯♭♮）の付け外し ----
+
+    /** 記号の道具で、マウスの下の音符に何をするかを決める。 */
+    function markPlan(p, loc, hitId) {
+      var item = null;
+      if (loc) {
+        item = (base.measureNotes[loc.staff + ':' + loc.measure] || []).filter(function (n) {
+          return n.box && p.x >= n.box.x1 - HIT_PAD_X && p.x <= n.box.x2 + HIT_PAD_X;
+        })[0] || null;
+      }
+      if (!item && hitId) item = base.notes.filter(function (n) { return n.id === hitId; })[0] || null;
+      if (!item) return null;
+      var at = InputLib.findEvent(score, item.id);
+      if (!at) return null;
+      var ev = at.event;
+      var line = base.layout.lines[Math.floor(at.measure / ScoreLib.MEASURES_PER_LINE)];
+      var lineYs = line && line.staffs[at.staff];
+      if (!lineYs) return null;
+      var plan = { kind: 'mark', mark: input.mark, id: item.id, staff: at.staff, box: item.box, lineYs: lineYs, ev: ev };
+      var clef = score.settings.clefs[at.staff];
+      var isNote = ev.type === 'note';
+      if (input.mark === 'dot') {
+        plan.action = ev.dots ? 'remove' : 'add';
+        if (plan.action === 'add' && !InputLib.setDots(score, item.id, 1).ok) {
+          plan.action = 'deny';
+          plan.message = '付点を付けると小節からあふれます';
+        }
+        return plan;
+      }
+      if (!isNote) {
+        plan.action = 'deny';
+        plan.message = '休符には付けられません';
+        return plan;
+      }
+      if (input.mark === 'tie') {
+        if (ev.tieToNext) plan.action = 'remove';
+        else if (InputLib.canTie(score, item.id)) plan.action = 'add';
+        else { plan.action = 'deny'; plan.message = '次の音が同じ高さのときだけタイでつなげます'; }
+        plan.next = InputLib.nextEvent(score, item.id);
+        return plan;
+      }
+      // ♯♭♮：マウスの高さに一番近い音
+      var mouseSteps = loc ? InputLib.stepsFromY(p.y, lineYs) : InputLib.stepsForPitch(ev.pitches[0], clef);
+      var best = 0;
+      ev.pitches.forEach(function (q, i) {
+        if (Math.abs(InputLib.stepsForPitch(q, clef) - mouseSteps) < Math.abs(InputLib.stepsForPitch(ev.pitches[best], clef) - mouseSteps)) best = i;
+      });
+      var pitch = ev.pitches[best];
+      var keyAlter = ScoreLib.keyAlter(score.settings.keyFifths, pitch.step);
+      var target = ACCIDENTAL_ALTER[input.mark];
+      plan.pitchIndex = best;
+      plan.pitch = pitch;
+      if (pitch.alter === target && target !== keyAlter) plan.action = 'remove';
+      else if (pitch.alter === target) { plan.action = 'deny'; plan.message = '調号のとおりなので、付けなくてもこの高さです'; }
+      else plan.action = 'add';
+      return plan;
+    }
+
+    /** 記号の付け外しを半透明（付ける）か赤（消す）で示す。 */
+    function drawMarkGhost(plan) {
+      clearGhost();
+      var layer = $('ghost');
+      if (!layer) return;
+      var lineYs = plan.lineYs;
+      var gap = (lineYs[4] - lineYs[0]) / 4;
+      var clef = score.settings.clefs[plan.staff];
+      var head = headBox(plan.id, plan.box, gap);
+      var cls = plan.action === 'remove' ? 'mark-remove' : 'mark-add';
+      var g = document.createElementNS(SVG_NS, 'g');
+      g.setAttribute('class', cls);
+      var labelY = plan.box.y1 - 6;
+      if (plan.action !== 'deny') {
+        if (plan.mark === 'dot') {
+          var ys = plan.ev.type === 'note'
+            ? plan.ev.pitches.map(function (q) {
+              var st = InputLib.stepsForPitch(q, clef);
+              var y = InputLib.staffStepY(st, lineYs);
+              return st % 2 === 0 ? y - gap / 2 : y;
+            })
+            : [InputLib.staffStepY(5, lineYs)];
+          ys.forEach(function (y) {
+            var c = document.createElementNS(SVG_NS, 'circle');
+            c.setAttribute('cx', String(head.x2 + gap * 0.7));
+            c.setAttribute('cy', String(y));
+            c.setAttribute('r', String(gap * (plan.action === 'remove' ? 0.38 : 0.3)));
+            g.appendChild(c);
+          });
+        } else if (plan.mark === 'tie') {
+          var nextItem = plan.next ? base.notes.filter(function (n) { return n.id === plan.next.id; })[0] : null;
+          var x1 = head.x2 + gap * 0.2;
+          var x2 = nextItem && nextItem.box && nextItem.box.x1 > x1 ? headBox(nextItem.id, nextItem.box, gap).x1 - gap * 0.2 : x1 + gap * 5;
+          var nextMidis = plan.next && plan.next.type === 'note' ? plan.next.pitches.map(InputLib.pitchMidi) : [];
+          plan.ev.pitches.forEach(function (q) {
+            if (plan.action === 'add' && nextMidis.indexOf(InputLib.pitchMidi(q)) < 0) return;
+            var y = InputLib.staffStepY(InputLib.stepsForPitch(q, clef), lineYs) + gap * 0.7;
+            var path = document.createElementNS(SVG_NS, 'path');
+            path.setAttribute('d', 'M' + x1 + ' ' + y + ' Q' + ((x1 + x2) / 2) + ' ' + (y + gap * 1.4) + ' ' + x2 + ' ' + y);
+            path.setAttribute('class', 'mark-tie');
+            g.appendChild(path);
+          });
+        } else {
+          var py = InputLib.staffStepY(InputLib.stepsForPitch(plan.pitch, clef), lineYs);
+          var t = document.createElementNS(SVG_NS, 'text');
+          t.setAttribute('x', String(head.x1 - gap * 0.4));
+          t.setAttribute('y', String(py + gap * 0.6));
+          t.setAttribute('text-anchor', 'end');
+          t.setAttribute('class', 'mark-acc');
+          t.setAttribute('font-size', String(gap * 2.4));
+          t.textContent = ACCIDENTAL_NAMES[plan.action === 'remove' ? accidentalOf(plan.pitch) : plan.mark];
+          g.appendChild(t);
+        }
+      }
+      layer.appendChild(g);
+      var name = MARK_NAMES[plan.mark];
+      var text = plan.action === 'add' ? name + 'を付ける' : plan.action === 'remove' ? name + 'を消す' : plan.message;
+      addText(layer, plan.box.x2 + 6, labelY, text, plan.action === 'remove' ? 'ghost-label remove' : plan.action === 'deny' ? 'ghost-label deny' : 'ghost-label');
+    }
+
+    function accidentalOf(p) {
+      return p.alter === 1 ? 'sharp' : p.alter === -1 ? 'flat' : 'natural';
+    }
+
+    /** 符頭の範囲（見つからなければ音符全体から見積もる）。 */
+    function headBox(id, box, gap) {
+      var nodes = elementsById[id];
+      var heads = [];
+      (nodes || []).forEach(function (n) {
+        if (n.querySelectorAll) Array.prototype.push.apply(heads, n.querySelectorAll('.abcjs-notehead'));
+      });
+      var b = heads.length ? unionBox(heads) : null;
+      if (b) return b;
+      return { x1: box.x1, x2: box.x1 + gap * 1.3, y1: box.y1, y2: box.y2 };
+    }
+
+    function doMark(plan) {
+      var name = MARK_NAMES[plan.mark];
+      if (plan.action === 'deny') { setStatus(plan.message + '。', true); return; }
+      var on = plan.action === 'add';
+      var r;
+      if (plan.mark === 'dot') r = InputLib.setDots(score, plan.id, on ? 1 : 0);
+      else if (plan.mark === 'tie') r = InputLib.setTie(score, plan.id, on);
+      else r = InputLib.setAccidentalAt(score, plan.id, plan.pitchIndex, on ? plan.mark : null);
+      apply(r, name + (on ? 'を付けました。' : 'を消しました。'));
+    }
+
+    function headCenterX(id, box) {
+      var nodes = elementsById[id];
+      var head = nodes && nodes[0] && nodes[0].querySelector ? nodes[0].querySelector('.abcjs-notehead') : null;
+      if (head) { var b = head.getBBox(); return b.x + b.width / 2; }
+      return box.x1 + 5;
+    }
+
+    function planKey(plan) {
+      return [plan.staff, plan.measure, plan.index, plan.pitch ? InputLib.pitchName(plan.pitch) : 'rest',
+        input.duration, input.rest, input.dots].join('|');
+    }
+
+    // ---- ホバーと和音の重ね描き ----
+
+    var hoveredId = null;
+
+    function setHover(id) {
+      if (hoveredId === id) return;
+      if (hoveredId && elementsById[hoveredId]) elementsById[hoveredId].forEach(function (n) { n.classList.remove('is-hover'); });
+      hoveredId = id;
+      if (id && elementsById[id]) elementsById[id].forEach(function (n) { n.classList.add('is-hover'); });
+    }
+
+    function clearGhost() {
+      var g = $('ghost');
+      if (g) while (g.firstChild) g.removeChild(g.firstChild);
+    }
+
+    /** 和音に追加：重ねる符頭（半透明）と加線・音名を描く。 */
+    function drawChordGhost(plan) {
+      clearGhost();
+      var layer = $('ghost');
+      if (!layer) return;
+      var lineYs = plan.lineYs;
+      var gap = (lineYs[4] - lineYs[0]) / 4;
+      var x = plan.x;
+      var y = InputLib.staffStepY(plan.steps, lineYs);
+      InputLib.ledgerSteps(plan.steps).forEach(function (s) {
+        var ly = InputLib.staffStepY(s, lineYs);
+        var l = document.createElementNS(SVG_NS, 'line');
+        l.setAttribute('x1', String(x - gap * 1.1)); l.setAttribute('x2', String(x + gap * 1.1));
+        l.setAttribute('y1', String(ly)); l.setAttribute('y2', String(ly));
+        l.setAttribute('class', 'ghost-ledger');
+        layer.appendChild(l);
+      });
+      var e = document.createElementNS(SVG_NS, 'ellipse');
+      e.setAttribute('cx', String(x)); e.setAttribute('cy', String(y));
+      e.setAttribute('rx', String(gap * 0.65)); e.setAttribute('ry', String(gap * 0.45));
+      e.setAttribute('transform', 'rotate(-20 ' + x + ' ' + y + ')');
+      layer.appendChild(e);
+      addText(layer, x + gap * 1.6, y - gap * 0.9, InputLib.pitchLabel(plan.pitch) + ' を重ねる');
+    }
+
+    function addText(layer, x, y, text, cls) {
+      var t = document.createElementNS(SVG_NS, 'text');
+      // 右端に近いときは、文字を左側に出す（はみ出さないように）
+      var vb = svg().viewBox && svg().viewBox.baseVal;
+      var width = vb && vb.width ? vb.width : Number(svg().getAttribute('width')) || 0;
+      if (width && x + text.length * 13 > width) {
+        t.setAttribute('text-anchor', 'end');
+        x -= 40;
+      }
+      t.setAttribute('x', String(x));
+      t.setAttribute('y', String(y));
+      t.setAttribute('class', cls || 'ghost-label');
+      t.textContent = text;
+      layer.appendChild(t);
+    }
+
+    function onMouseMove(evt) {
+      var plan = planAt(evt);
+      var area = $('score');
+      if (!plan) { showBase(); setHover(null); area.style.cursor = ''; return; }
+      if (plan.kind === 'select') { showBase(); setHover(plan.id); area.style.cursor = 'pointer'; return; }
+      if (plan.kind === 'chord') { showBase(); setHover(plan.id); area.style.cursor = 'crosshair'; drawChordGhost(plan); return; }
+      if (plan.kind === 'mark') { showBase(); setHover(null); area.style.cursor = plan.action === 'deny' ? 'not-allowed' : 'pointer'; drawMarkGhost(plan); return; }
+      area.style.cursor = 'crosshair';
+      showPreview(plan, planKey(plan));
+    }
+
+    function onMouseLeave() {
+      showBase();
+      setHover(null);
+    }
+
+    // ---- クリック ----
+
+    function onScoreClick(evt) {
+      var plan = planAt(evt);
+      if (!plan) return;
+      if (plan.kind === 'select') { selectEvent(plan.id); return; }
+      if (plan.kind === 'mark') { doMark(plan); onMouseMove(evt); return; }
+      if (plan.kind === 'chord') {
+        lastMeasure = InputLib.findEvent(score, plan.id).measure;
+        apply(InputLib.addPitch(score, plan.id, plan.pitch), InputLib.pitchLabel(plan.pitch) + ' を和音に重ねました。');
+        onMouseMove(evt);
+        return;
+      }
+      selectedId = null;
+      var label = input.rest ? toolName() : InputLib.pitchLabel(plan.pitch);
+      var r = InputLib.insertEvent(score, { staff: plan.staff, measure: plan.measure, index: plan.index }, placeSpec(plan));
+      if (!r.ok) { setStatus(r.message, true); return; }
+      lastMeasure = r.at.measure;
+      apply(r, label + ' を' + STAFF_NAMES[plan.staff] + 'の' + (r.at.measure + 1) + '小節目に置きました。' +
+        (r.at.measure !== plan.measure ? '（小節に入りきらないので次の小節に置きました）' : ''));
+      onMouseMove(evt);
+    }
+
+
+    function selectEvent(id) {
+      var at = InputLib.findEvent(score, id);
+      if (!at) return;
+      selectedId = id;
+      lastMeasure = at.measure;
+      syncPalette();
+      render();
+      setStatus('音を選んでいます。下の「選んだ音」のボタン、またはキーボード（↑↓で高さ、Shift+↑↓で半音、Delete で削除、Esc で選ぶのをやめる）で直せます。');
+    }
+
+    function deselect() {
+      if (!selectedId) return;
+      selectedId = null;
+      syncPalette();
+      render();
+      setStatus('');
+    }
+
+    function deleteSelected() {
+      if (!selectedId) return;
+      var r = InputLib.deleteEvent(score, selectedId);
+      if (r.ok) selectedId = null;
+      apply(r, '音を消しました。');
+    }
+
+    function moveSelected(direction, semitone) {
+      if (!selectedId) return;
+      if (apply(InputLib.movePitch(score, selectedId, direction, semitone))) {
+        setStatus(InputLib.findEvent(score, selectedId).event.pitches.map(InputLib.pitchLabel).join('・') + ' にしました。');
+      }
+    }
+
+    function onKeyDown(evt) {
+      var tag = evt.target.tagName;
+      if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+      var mod = evt.ctrlKey || evt.metaKey;
+      var key = evt.key.toLowerCase();
+      if (mod && key === 'z') { evt.preventDefault(); if (evt.shiftKey) redo(); else undo(); return; }
+      if (mod && key === 'y') { evt.preventDefault(); redo(); return; }
+      if (mod) return;
+      if (evt.key === 'Escape') { deselect(); return; }
+      if (!selectedId) return;
+      if (evt.key === 'Delete' || evt.key === 'Backspace') { evt.preventDefault(); deleteSelected(); return; }
+      if (evt.key === 'ArrowUp' || evt.key === 'ArrowDown') {
+        evt.preventDefault();
+        moveSelected(evt.key === 'ArrowUp' ? 1 : -1, evt.shiftKey);
+      }
+    }
+
+    // ---- 画面の準備 ----
+
     for (var f = -7; f <= 7; f++) {
       var opt = document.createElement('option');
       opt.value = String(f);
@@ -66,29 +861,84 @@
       $('set-key').appendChild(opt);
     }
 
-    $('set-title').addEventListener('input', function () {
-      score = ScoreLib.applySettings(score, { title: this.value });
-      render();
-    });
-    $('set-title').addEventListener('change', function () { syncPanel(); });
-    $('set-clef-upper').addEventListener('change', function () { update({ clefUpper: this.value }); });
-    $('set-clef-lower').addEventListener('change', function () { update({ clefLower: this.value }); });
+    $('set-title').addEventListener('input', function () { updateSettings({ title: this.value }); });
+    $('set-title').addEventListener('change', function () { lastAction = null; syncPanel(); });
+    $('set-clef-upper').addEventListener('change', function () { updateSettings({ clefUpper: this.value }); });
+    $('set-clef-lower').addEventListener('change', function () { updateSettings({ clefLower: this.value }); });
     $('set-time').addEventListener('change', function () {
-      if (this.value === 'other') {
-        $('time-other').hidden = false;
-        return;
-      }
+      if (this.value === 'other') { $('time-other').hidden = false; return; }
       var parts = this.value.split('/');
-      update({ beats: parts[0], beatType: parts[1] });
+      updateSettings({ beats: parts[0], beatType: parts[1] });
     });
-    $('set-beats').addEventListener('change', function () { update({ beats: this.value }); });
-    $('set-beat-type').addEventListener('change', function () { update({ beatType: this.value }); });
-    $('set-key').addEventListener('change', function () { update({ keyFifths: Number(this.value) }); });
-    $('set-tempo').addEventListener('change', function () { update({ tempo: this.value }); });
+    $('set-beats').addEventListener('change', function () { updateSettings({ beats: this.value }); });
+    $('set-beat-type').addEventListener('change', function () { updateSettings({ beatType: this.value }); });
+    $('set-key').addEventListener('change', function () { updateSettings({ keyFifths: Number(this.value) }); });
+    $('set-tempo').addEventListener('change', function () { updateSettings({ tempo: this.value }); });
+
+    Array.prototype.forEach.call(document.querySelectorAll('[data-tab]'), function (t) {
+      t.addEventListener('click', function () { showTab(t.getAttribute('data-tab')); });
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-duration]'), function (b) {
+      b.addEventListener('click', function () { onDuration(b.getAttribute('data-duration'), b.getAttribute('data-rest') === '1'); });
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-mark]'), function (b) {
+      b.addEventListener('click', function () { onMark(b.getAttribute('data-mark')); });
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('.pal-place-dot'), function (b) {
+      b.addEventListener('click', function () {
+        var panel = b.closest('[data-panel]');
+        onPlaceDot(!!panel && panel.getAttribute('data-panel') === 'rests');
+      });
+    });
+    $('pal-chord').addEventListener('click', function () {
+      input.chord = !input.chord;
+      syncPalette();
+      setStatus(input.chord
+        ? '和音に追加：音符の上下にマウスを乗せると重ねる音が薄く出ます。クリックで重なります。終わったらもう一度押してください。'
+        : '和音に追加を終わりました。');
+    });
+    $('btn-undo').addEventListener('click', undo);
+    $('btn-redo').addEventListener('click', redo);
+    $('btn-add-measure').addEventListener('click', function () {
+      var m = lastMeasure;
+      apply(InputLib.addMeasureAfter(score, m), (m + 1) + '小節目の後ろに小節を足しました。');
+    });
+    $('btn-delete-measure').addEventListener('click', function () {
+      var m = lastMeasure;
+      apply(InputLib.deleteMeasure(score, m), (m + 1) + '小節目を消しました（元に戻すで戻せます）。');
+    });
+
+    // 選んだ音の行
+    $('sel-dot').addEventListener('click', function () {
+      if (selectedId) apply(InputLib.changeLength(score, selectedId, { dots: 0 }), '付点を消しました。');
+    });
+    $('sel-tie').addEventListener('click', function () {
+      var sel = selectedEvent();
+      if (sel && sel.event.tieToNext) apply(InputLib.toggleTie(score, selectedId), 'タイを消しました。');
+    });
+    $('sel-acc').addEventListener('click', function () {
+      if (selectedId) apply(InputLib.clearAccidental(score, selectedId), '臨時記号を消しました（調号どおりの高さに戻しました）。');
+    });
+    $('sel-up').addEventListener('click', function () { moveSelected(1, false); });
+    $('sel-down').addEventListener('click', function () { moveSelected(-1, false); });
+    $('sel-delete').addEventListener('click', deleteSelected);
+    $('sel-close').addEventListener('click', deselect);
+
+    $('score').addEventListener('click', onScoreClick);
+    $('score').addEventListener('mousemove', onMouseMove);
+    $('score').addEventListener('mouseleave', onMouseLeave);
+    document.addEventListener('keydown', onKeyDown);
 
     // 新しい楽譜で始める（保存・読み込みはステップ9）
     score = ScoreLib.createEmptyScore();
-    syncPanel();
-    render();
+    try {
+      glyphs = buildGlyphs();
+      fillIcons();
+    } catch (e) {
+      glyphs = null; // 絵が作れなくても、名前のボタンとクリック入力は使える
+    }
+    showTab('notes');
+    afterChange();
+    setStatus('パレットで置くものを選んで、五線の上にマウスを乗せてください。入る場所に薄く表示され、クリックで置けます。');
   })();
 </script>

@@ -129,7 +129,7 @@ main ブランチの `recorder/` だけを GitHub Pages に公開します。
 
 ### テスト
 
-採譜結果・録音結果・楽譜データを扱う関数（`recorder/lib/*.js`、`gas/lib_recording.html`、`gas/lib_score.html`）のテストは、次のコマンドで実行します。
+採譜結果・録音結果・楽譜データを扱う関数（`recorder/lib/*.js`、`gas/lib_recording.html`、`gas/lib_score.html`、`gas/lib_input.html`）のテストは、次のコマンドで実行します。
 `gas/lib_*.html` は script 要素で囲んだ JS です（GAS は script 要素の外の `<` などを書き換えるため、必ず囲む）。
 テストでは script 要素の中身を取り出し、Node の `vm` で実行して確かめます。
 

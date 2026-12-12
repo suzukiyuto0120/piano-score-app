@@ -51,6 +51,56 @@
           <input type="number" id="set-tempo" min="40" max="208" class="num">
         </label>
       </div>
+      <div class="palette" aria-label="記号パレット">
+        <div class="tabs" role="tablist">
+          <button type="button" class="tab" role="tab" data-tab="notes">音符</button>
+          <button type="button" class="tab" role="tab" data-tab="rests">休符</button>
+          <button type="button" class="tab" role="tab" data-tab="marks">記号</button>
+          <span class="current">いま選んでいるもの：<b id="current-tool"></b></span>
+        </div>
+        <div class="tab-panel" data-panel="notes">
+          <button type="button" class="tool" data-duration="w" data-rest="0"><span class="icon" data-icon="note:w"></span>全音符</button>
+          <button type="button" class="tool" data-duration="h" data-rest="0"><span class="icon" data-icon="note:h"></span>2分音符</button>
+          <button type="button" class="tool" data-duration="q" data-rest="0"><span class="icon" data-icon="note:q"></span>4分音符</button>
+          <button type="button" class="tool" data-duration="8" data-rest="0"><span class="icon" data-icon="note:8"></span>8分音符</button>
+          <button type="button" class="tool" data-duration="16" data-rest="0"><span class="icon" data-icon="note:16"></span>16分音符</button>
+          <button type="button" class="tool pal-place-dot"><span class="icon icon-text">・</span>付点にする</button>
+          <button type="button" class="tool tool-wide" id="pal-chord"><span class="icon icon-text">＋</span>和音に追加</button>
+        </div>
+        <div class="tab-panel" data-panel="rests" hidden>
+          <button type="button" class="tool" data-duration="w" data-rest="1"><span class="icon" data-icon="rest:w"></span>全休符</button>
+          <button type="button" class="tool" data-duration="h" data-rest="1"><span class="icon" data-icon="rest:h"></span>2分休符</button>
+          <button type="button" class="tool" data-duration="q" data-rest="1"><span class="icon" data-icon="rest:q"></span>4分休符</button>
+          <button type="button" class="tool" data-duration="8" data-rest="1"><span class="icon" data-icon="rest:8"></span>8分休符</button>
+          <button type="button" class="tool" data-duration="16" data-rest="1"><span class="icon" data-icon="rest:16"></span>16分休符</button>
+          <button type="button" class="tool pal-place-dot"><span class="icon icon-text">・</span>付点にする</button>
+        </div>
+        <div class="tab-panel" data-panel="marks" hidden>
+          <button type="button" class="tool" data-mark="dot"><span class="icon icon-text">・</span>付点</button>
+          <button type="button" class="tool" data-mark="tie"><span class="icon icon-tie"><svg viewBox="0 0 40 20" class="icon-svg"><path d="M4 6 Q20 20 36 6 Q20 15 4 6 Z"/></svg></span>タイ</button>
+          <button type="button" class="tool" data-mark="sharp"><span class="icon icon-text">♯</span>シャープ</button>
+          <button type="button" class="tool" data-mark="flat"><span class="icon icon-text">♭</span>フラット</button>
+          <button type="button" class="tool" data-mark="natural"><span class="icon icon-text">♮</span>ナチュラル</button>
+          <span class="hint">記号を選んで音符にマウスを乗せると、付く場所が薄く出ます。クリックで付きます。<br>付いている記号は赤で示され、クリックで消せます。</span>
+        </div>
+        <div class="edit-row">
+          <button type="button" class="pal-btn" id="btn-undo">元に戻す</button>
+          <button type="button" class="pal-btn" id="btn-redo">やり直し</button>
+          <button type="button" class="pal-btn" id="btn-add-measure">小節を追加</button>
+          <button type="button" class="pal-btn" id="btn-delete-measure">小節を削除</button>
+        </div>
+        <div class="sel-row" id="sel-row" hidden>
+          <span class="sel-title">選んだ音</span>
+          <span id="sel-desc"></span>
+          <button type="button" class="pal-btn" id="sel-dot">付点を消す</button>
+          <button type="button" class="pal-btn" id="sel-tie">タイを消す</button>
+          <button type="button" class="pal-btn" id="sel-acc">臨時記号を消す</button>
+          <button type="button" class="pal-btn" id="sel-up">1つ上 ↑</button>
+          <button type="button" class="pal-btn" id="sel-down">1つ下 ↓</button>
+          <button type="button" class="pal-btn danger" id="sel-delete">音を消す</button>
+          <button type="button" class="pal-btn" id="sel-close">選ぶのをやめる</button>
+        </div>
+      </div>
       <p id="editor-status" class="status"></p>
       <div id="score" class="score"></div>
     </section>
@@ -77,6 +127,7 @@
     </div>
 
     <?!= include('lib_score') ?>
+    <?!= include('lib_input') ?>
     <?!= include('lib_recording') ?>
     <?!= include('js_editor') ?>
     <?!= include('js_app') ?>

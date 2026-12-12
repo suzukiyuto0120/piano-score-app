@@ -18,3 +18,21 @@ export function loadGasLib(name, globalName) {
   vm.runInNewContext(`${code}\nthis.${globalName} = ${globalName};`, ctx);
   return ctx[globalName];
 }
+
+/**
+ * 複数の GAS 用ファイルを同じ場所で順に実行して、グローバル変数をまとめて取り出す
+ * （例: lib_input は lib_score の ScoreLib を使う）。
+ * @param {string[]} names
+ * @param {string[]} globalNames
+ */
+export function loadGasLibs(names, globalNames) {
+  const ctx = {};
+  vm.createContext(ctx);
+  for (const name of names) {
+    const code = readGasHtml(name).match(/<script>([\s\S]*)<\/script>/)[1];
+    vm.runInContext(code, ctx);
+  }
+  const out = {};
+  for (const g of globalNames) out[g] = vm.runInContext(g, ctx);
+  return out;
+}
